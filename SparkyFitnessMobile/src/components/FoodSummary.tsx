@@ -9,8 +9,7 @@ import type { MealType } from '../types/mealTypes';
 import Icon from './Icon';
 import Button from './ui/Button';
 import { MEAL_CONFIG } from '../constants/meals';
-import SwipeableFoodRow from './SwipeableFoodRow';
-import { usePreferences } from '../hooks/usePreferences';
+import SwipeableFoodRow, { type FoodRowSelection } from './SwipeableFoodRow';
 import { createMobileTranslator } from '../utils/mobileI18n';
 import {
   calculateEntryNutrition,
@@ -21,9 +20,13 @@ import {
   type MealGroup,
 } from '../utils/mealNutrition';
 import { useEnergyUnit } from '../hooks/useEnergyUnit';
+import { usePreferences } from '../hooks/usePreferences';
+import { formatTimeLabel } from '../utils/entryTimeDisplay';
 import { energyUnitLabel, roundedEnergy } from '../utils/energyUnit';
 
 interface FoodSummaryProps {
+  onAddToMeal?: (id: string) => void;
+  renderMealActions?: (group: MealGroup) => React.ReactNode;
   foodEntries: FoodEntry[];
   mealTypes: MealType[];
   goals?: DailyGoals;
@@ -34,6 +37,7 @@ interface FoodSummaryProps {
   onPressPlannedMeal?: (meal: ActiveMealPlanDayMeal) => void;
   onAddFood?: () => void;
   onAdjustServing?: (entry: FoodEntry) => void;
+  getRowSelection?: (entry: FoodEntry) => FoodRowSelection | undefined;
   onPressMealType?: (
     mealTypeId: string | null,
     mealTypeName: string,
@@ -41,12 +45,23 @@ interface FoodSummaryProps {
   ) => void;
 }
 
+const MEAL_EMOJIS: Record<string, string> = {
+  breakfast: '☕',
+  lunch: '🥪',
+  snack: '🍏',
+  snacks: '🍏',
+  dinner: '🍽️',
+};
+
 interface MealSectionProps {
+  onAdd?: () => void;
+  actions?: React.ReactNode;
   group: MealGroup;
   goals?: DailyGoals;
   calorieGoal?: number;
   label?: string;
   target?: ActiveMealPlanDayMeal['target'];
+  getRowSelection?: FoodSummaryProps['getRowSelection'];
   onAdjustServing?: (entry: FoodEntry) => void;
   onPressMealType?: (
     mealTypeId: string | null,
@@ -54,6 +69,8 @@ interface MealSectionProps {
     entries: FoodEntry[]
   ) => void;
   targetLabel?: string;
+  isFirst?: boolean;
+  isLast?: boolean;
 }
 
 const EmptyState: React.FC<{ label?: string; onAddFood?: () => void }> = ({
@@ -70,7 +87,7 @@ const EmptyState: React.FC<{ label?: string; onAddFood?: () => void }> = ({
       accessibilityLabel={t('foodSummary.tapToAddFood', {
         defaultValue: 'Tap to add food',
       })}
-      className="bg-surface rounded-xl p-4 mb-2 shadow-sm items-center py-6"
+      className="rounded-xl p-4 mb-2 items-center py-6 border border-dashed border-border-strong"
     >
       <Text className="text-text-muted text-base">{displayLabel}</Text>
     </Pressable>
@@ -79,16 +96,25 @@ const EmptyState: React.FC<{ label?: string; onAddFood?: () => void }> = ({
 
 const MealSection: React.FC<MealSectionProps> = ({
   group,
+  actions,
+  onAdd,
   goals,
   calorieGoal,
   label,
   target,
   onAdjustServing,
   onPressMealType,
-  targetLabel = 'Target',
-}) => {
+  targetLabel,
+  getRowSelection,
+  isFirst = false,
+  isLast = false,
+}: MealSectionProps) => {
   const { t } = useTranslation();
   const accentPrimary = useCSSVariable('--color-accent-primary') as string;
+
+  const emoji = group.isSystem
+    ? MEAL_EMOJIS[group.name.toLowerCase()]
+    : undefined;
 
   const displayLabel = label ?? getMealGroupLabel(group, t);
   // Single canonical MEAL_CONFIG lookup (read once, reuse both fields). A
@@ -100,6 +126,8 @@ const MealSection: React.FC<MealSectionProps> = ({
   const icon = systemConfig?.icon ?? 'meal-snack';
 
   const energyUnit = useEnergyUnit();
+  const { preferences } = usePreferences();
+  const startTime = formatTimeLabel(group.defaultTime, preferences?.time_format);
   const totalCalories = calculateMealNutrition(group.entries).values.calories;
   const targetCalories = React.useMemo(
     () => getMealTargetCalories(group.name, group.isSystem, goals, calorieGoal),
@@ -108,10 +136,29 @@ const MealSection: React.FC<MealSectionProps> = ({
 
   const headerContent = (
     <>
-      <Icon name={icon} size={18} color={accentPrimary} />
-      <Text className="text-base font-bold text-text-secondary flex-1">
-        {displayLabel}
-      </Text>
+      {/* The meal icon sits on the timeline rail that runs past its entries. */}
+      <View className="w-9 h-9 rounded-full bg-surface items-center justify-center">
+        <View className="w-full h-full rounded-full bg-accent-primary/10 items-center justify-center">
+          {emoji ? (
+            <Text className="text-xl leading-none">{emoji}</Text>
+          ) : (
+            <Icon name={icon} size={18} color={accentPrimary} />
+          )}
+        </View>
+      </View>
+      <View className="flex-1">
+        <Text className="text-base font-bold text-text-secondary">
+          {displayLabel}
+        </Text>
+        {startTime && (
+          <Text className="text-xs text-text-muted">
+            {t('foodSummary.fromTime', {
+              defaultValue: 'from {{time}}',
+              time: startTime,
+            })}
+          </Text>
+        )}
+      </View>
       {(totalCalories > 0 || targetCalories > 0) && (
         <View className="bg-accent-primary/5 rounded-full px-2.5 py-0.5">
           <Text className="text-xs text-accent-primary font-semibold">
@@ -130,28 +177,57 @@ const MealSection: React.FC<MealSectionProps> = ({
   );
 
   return (
-    <View className="bg-surface rounded-xl p-4 overflow-hidden shadow-sm">
-      {onPressMealType ? (
-        <Pressable
-          onPress={() =>
-            onPressMealType(group.mealTypeId, group.name, group.entries)
-          }
-          className="flex-row gap-2 mb-3 items-center"
-          accessibilityRole="button"
-          accessibilityLabel={t('foodSummary.nutritionBreakdown', {
-            defaultValue: '{{label}} nutrition breakdown',
-            label: displayLabel,
-          })}
-        >
-          {headerContent}
-        </Pressable>
-      ) : (
-        <View className="flex-row gap-2 mb-3 items-center">
-          {headerContent}
-        </View>
-      )}
+    <View className="bg-surface rounded-xl px-4 py-2 shadow-sm relative">
+      {/* Timeline vertical rail: runs through the header and entries, bridging across the gap to the next meal card */}
+      <View
+        className="absolute bg-border"
+        style={{
+          left: 33.5,
+          width: 1,
+          top: isFirst ? 34 : -8,
+          bottom: isLast ? 28 : -8,
+        }}
+      />
+      <View className="flex-row items-center gap-2">
+        {onPressMealType ? (
+          <Pressable
+            onPress={() =>
+              onPressMealType(group.mealTypeId, group.name, group.entries)
+            }
+            className="flex-1 flex-row gap-2 items-center"
+            accessibilityRole="button"
+            accessibilityLabel={t('foodSummary.nutritionBreakdown', {
+              defaultValue: '{{label}} nutrition breakdown',
+              label: displayLabel,
+            })}
+          >
+            {headerContent}
+          </Pressable>
+        ) : (
+          <View className="flex-1 flex-row gap-2 items-center">
+            {headerContent}
+          </View>
+        )}
+        {onAdd && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              displayLabel +
+              ', ' +
+              t('diary.addFood', { defaultValue: 'Add Food' })
+            }
+            hitSlop={8}
+            onPress={onAdd}
+            className="w-11 h-11 items-center justify-center"
+          >
+            <View className="h-7 w-7 rounded-full bg-accent-primary/10 items-center justify-center">
+              <Icon name="add" size={19} color={accentPrimary} />
+            </View>
+          </Pressable>
+        )}
+      </View>
       {target && (
-        <Text className="text-xs text-text-muted mb-3">
+        <Text className="ml-11 text-xs text-text-muted mb-3">
           {t('foodSummary.macroTarget', {
             defaultValue: '{{target}}: C {{carbs}} / P {{protein}} / F {{fat}}',
             target: targetLabel,
@@ -161,17 +237,27 @@ const MealSection: React.FC<MealSectionProps> = ({
           })}
         </Text>
       )}
-      {group.entries.map((entry, index) => {
-        const nutrition = calculateEntryNutrition(entry);
-        return (
-          <SwipeableFoodRow
-            key={entry.id || index}
-            entry={entry}
-            nutrition={nutrition}
-            onAdjustServing={onAdjustServing}
-          />
-        );
-      })}
+      <View>
+        {group.entries.map((entry, index) => {
+          const nutrition = calculateEntryNutrition(entry);
+          return (
+            <View key={entry.id || index} className="flex-row items-center">
+              <View className="w-9 items-center">
+                <View className="w-2.5 h-2.5 rounded-full border-2 border-accent-primary bg-surface" />
+              </View>
+              <View className="flex-1 ml-2">
+                <SwipeableFoodRow
+                  entry={entry}
+                  nutrition={nutrition}
+                  onAdjustServing={onAdjustServing}
+                  selection={getRowSelection?.(entry)}
+                />
+              </View>
+            </View>
+          );
+        })}
+        {actions}
+      </View>
     </View>
   );
 };
@@ -219,7 +305,7 @@ const PlannedMealCard: React.FC<{
   const { t } = useTranslation();
   const accentPrimary = useCSSVariable('--color-accent-primary') as string;
   const isLogDisabled =
-    meal.logged || meal.items.length === 0 || !meal.mealTypeId || isLogging;
+    !onLog || meal.logged || meal.items.length === 0 || !meal.mealTypeId || isLogging;
 
   return (
     <View className="bg-surface rounded-xl p-4 overflow-hidden shadow-sm border border-accent-primary/20">
@@ -278,6 +364,8 @@ const PlannedMealCard: React.FC<{
 };
 
 const FoodSummary: React.FC<FoodSummaryProps> = ({
+  renderMealActions,
+  onAddToMeal,
   foodEntries,
   mealTypes,
   goals,
@@ -289,24 +377,18 @@ const FoodSummary: React.FC<FoodSummaryProps> = ({
   onAddFood,
   onAdjustServing,
   onPressMealType,
+  getRowSelection,
 }) => {
   const { preferences } = usePreferences();
   const t = createMobileTranslator(preferences?.language);
   const plannedMealsWithItems =
     plannedMeals?.filter((meal) => meal.items.length > 0) ?? [];
 
-  if (foodEntries.length === 0 && plannedMealsWithItems.length === 0) {
-    return (
-      <EmptyState
-        label={t('foodSummary.tapToAddFood', {
-          defaultValue: 'Tap to add food',
-        })}
-        onAddFood={onAddFood}
-      />
-    );
-  }
-
-  const groups = groupFoodEntriesByMealType(foodEntries, mealTypes);
+  const groups = groupFoodEntriesByMealType(
+    foodEntries,
+    mealTypes,
+    Boolean(renderMealActions)
+  );
   const plannedLoggedMealSections = plannedMealsWithItems
     .map((meal) => ({
       meal,
@@ -324,6 +406,11 @@ const FoodSummary: React.FC<FoodSummaryProps> = ({
       section.entries.map((entry) => entry.id)
     )
   );
+  // A logged plan section already provides its meal's diary actions. An
+  // unlogged plan card is separate from the empty diary slot and its actions.
+  const loggedMealTypeIds = new Set(
+    plannedLoggedMealSections.map(({ meal }) => meal.mealTypeId)
+  );
   const filteredGroups = groups
     .map((group) => ({
       ...group,
@@ -331,7 +418,11 @@ const FoodSummary: React.FC<FoodSummaryProps> = ({
         (entry) => !plannedLoggedEntryIds.has(entry.id)
       ),
     }))
-    .filter((group) => group.entries.length > 0);
+    .filter(
+      (group) =>
+        group.entries.length > 0 ||
+        (renderMealActions && !loggedMealTypeIds.has(group.mealTypeId))
+    );
   const plannedLoggedGroups = plannedLoggedMealSections.map(
     ({ meal, entries }) => {
       const matchingType = meal.mealTypeId
@@ -343,6 +434,7 @@ const FoodSummary: React.FC<FoodSummaryProps> = ({
         sortOrder: matchingType?.sort_order ?? 9999,
         entries,
         isSystem: matchingType?.user_id === null,
+        defaultTime: matchingType?.default_time ?? null,
       };
       return { meal, group };
     }
@@ -363,6 +455,11 @@ const FoodSummary: React.FC<FoodSummaryProps> = ({
     );
   }
 
+  const sections = [
+    ...plannedLoggedGroups,
+    ...filteredGroups.map((group) => ({ group, meal: undefined })),
+  ];
+
   return (
     <View className="gap-2 mb-2">
       {plannedMealCards.map((meal) => (
@@ -381,31 +478,34 @@ const FoodSummary: React.FC<FoodSummaryProps> = ({
           })}
         />
       ))}
-      {plannedLoggedGroups.map(({ meal, group }) => (
-        <MealSection
-          key={`logged-${meal.mealTypeId ?? meal.key}`}
-          group={group}
-          label={meal.label}
-          target={meal.target}
-          goals={goals}
-          calorieGoal={calorieGoal}
-          onAdjustServing={onAdjustServing}
-          onPressMealType={onPressMealType}
-          targetLabel={t('foodSummary.target', { defaultValue: 'Target' })}
-        />
-      ))}
-      {filteredGroups.map((group) => (
+      {sections.map(({ group, meal }, index) => (
         <MealSection
           key={
-            group.mealTypeId
-              ? `meal:${group.mealTypeId}`
-              : `historical:${group.name.toLowerCase()}`
+            meal
+              ? `logged:${meal.key}`
+              : group.mealTypeId
+                ? `meal:${group.mealTypeId}`
+                : `historical:${group.name.toLowerCase()}`
           }
           group={group}
+          label={meal?.label}
+          target={meal?.target}
+          targetLabel={t('foodSummary.target', { defaultValue: 'Target' })}
+          onAdd={
+            onAddToMeal &&
+            mealTypes.some((meal) => meal.id === group.mealTypeId) &&
+            group.mealTypeId
+              ? onAddToMeal.bind(null, group.mealTypeId)
+              : undefined
+          }
+          actions={renderMealActions?.(group)}
           goals={goals}
           calorieGoal={calorieGoal}
           onAdjustServing={onAdjustServing}
-          onPressMealType={onPressMealType}
+          onPressMealType={group.entries.length ? onPressMealType : undefined}
+          getRowSelection={getRowSelection}
+          isFirst={index === 0}
+          isLast={index === sections.length - 1}
         />
       ))}
     </View>

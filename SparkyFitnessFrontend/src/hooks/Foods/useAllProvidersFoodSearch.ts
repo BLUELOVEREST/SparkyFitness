@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { searchFoodsV2 } from '@/api/Foods/foodService';
 import { searchNutritionixFoods } from '@/api/Foods/nutrionix';
@@ -8,6 +8,7 @@ import type { DataProvider } from '@/types/settings';
 import { isFoodProviderSearchActive } from '@/utils/foodSearchQuery';
 
 import type { FoodProviderType } from '@workspace/shared';
+import { getFoodProviderMetadata } from '@workspace/shared';
 
 // A single online provider result, tagged with its source so the UI can render
 // the correct edit/detail flow. Mirrors the per-provider mapping used by the
@@ -63,7 +64,7 @@ const noop = () => {};
 // cache the providers' raw response shapes; reusing them here with a different
 // (normalised) shape would corrupt the shared cache.
 // itemDisplayLimit belongs in the key because it is the pageSize for the
-// providers in PAGE_SIZE_PROVIDERS. Omitting it serves results fetched under
+// providers capped by the registry. Omitting it serves results fetched under
 // the previous limit once the preference changes. That was harmless while the
 // limit was a dead constant; it is a live preference now.
 const allProvidersFoodSearchKey = (
@@ -84,9 +85,6 @@ const allProvidersFoodSearchKey = (
     itemDisplayLimit,
   ] as const;
 
-// Providers whose single-provider search caps results at the food display
-// limit (see FoodSearch.tsx search handlers); kept in parity here.
-const PAGE_SIZE_PROVIDERS = ['usda', 'yazio'];
 const LIMITED_FALLBACK_PROVIDERS = ['boohee'];
 
 export function splitFoodSearchProviders(providers: DataProvider[]): {
@@ -131,7 +129,8 @@ async function fetchProviderResults(
     return { items, totalCount: items.length };
   }
 
-  const pageSize = PAGE_SIZE_PROVIDERS.includes(provider.provider_type)
+  const pageSize = getFoodProviderMetadata(provider.provider_type)
+    ?.pageSizeFromDisplayLimit
     ? options.itemDisplayLimit
     : undefined;
   const data = await searchFoodsV2(
@@ -154,7 +153,11 @@ async function fetchProviderResults(
   );
   return {
     items,
-    totalCount: data?.pagination?.totalCount ?? items.length,
+    totalCount:
+      typeof data?.pagination?.totalCount === 'number' &&
+      data.pagination.totalCount >= 0
+        ? data.pagination.totalCount
+        : items.length,
   };
 }
 
@@ -188,8 +191,10 @@ export function useAllProvidersFoodSearch(
   // output gets structural-sharing, so providerResults stays referentially
   // stable across renders. Results are index-aligned with `providers` because
   // the query list below is built from the same `providers.map` order.
-  const { primaryProviders, fallbackProviders } =
-    splitFoodSearchProviders(providers);
+  const { primaryProviders, fallbackProviders } = useMemo(
+    () => splitFoodSearchProviders(providers),
+    [providers]
+  );
 
   const combine = useCallback(
     (

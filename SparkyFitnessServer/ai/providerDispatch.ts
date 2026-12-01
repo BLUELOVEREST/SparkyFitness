@@ -1,5 +1,6 @@
 import undici from 'undici';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as abortableSleep } from 'node:timers/promises';
 import { isGpt6Model } from '@workspace/shared';
 import convert from 'heic-convert';
 import sharp from 'sharp';
@@ -84,6 +85,7 @@ export interface DispatchRequest {
   temperature?: number;
   /** Default 90_000; 300_000 for custom-URL services (ollama, openai_compatible, custom). */
   timeoutMs?: number;
+  signal?: AbortSignal;
   /** Stable conversation identifier for providers that require session affinity. */
   sessionId?: string;
 }
@@ -1227,7 +1229,8 @@ async function readResponse(response: Response): Promise<HttpOutcome> {
 async function performFetch(
   built: BuiltRequest,
   timeoutMs: number,
-  networkPolicy?: AiNetworkPolicy
+  networkPolicy?: AiNetworkPolicy,
+  signal?: AbortSignal
 ): Promise<HttpOutcome> {
   let response: Response | undefined;
   const fetchImpl = networkPolicy ? createGuardedFetch(networkPolicy) : fetch;
@@ -1238,11 +1241,13 @@ async function performFetch(
         method: 'POST',
         headers: built.headers,
         body: JSON.stringify(built.body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       const name = (error as { name?: string } | null)?.name;
-      if (name === 'TimeoutError' || name === 'AbortError') {
+      if (signal?.aborted || name === 'TimeoutError' || name === 'AbortError') {
         return { error: timeoutError() };
       }
       const blockedError = getOutboundUrlBlockedError(error);
@@ -1272,9 +1277,18 @@ async function performFetch(
       } catch {
         // best-effort
       }
-      await sleep(
-        parseRetryAfterMs(body) ?? INITIAL_BACKOFF_MS * Math.pow(2, attempt)
-      );
+      const delay =
+        parseRetryAfterMs(body) ?? INITIAL_BACKOFF_MS * Math.pow(2, attempt);
+      if (signal) {
+        try {
+          await abortableSleep(delay, undefined, { signal });
+        } catch (error) {
+          if (signal.aborted) return { error: timeoutError() };
+          throw error;
+        }
+      } else {
+        await sleep(delay);
+      }
       continue;
     }
 
@@ -1287,7 +1301,8 @@ async function performFetch(
 async function performOllama(
   built: BuiltRequest,
   timeoutMs: number,
-  networkPolicy?: AiNetworkPolicy
+  networkPolicy?: AiNetworkPolicy,
+  signal?: AbortSignal
 ): Promise<HttpOutcome> {
   // The undici Agent carries the long header/body timeouts Ollama needs; it is
   // passed via the non-standard `dispatcher` fetch option (not in DOM types).
@@ -1308,12 +1323,17 @@ async function performOllama(
         headers: built.headers,
         body: JSON.stringify(built.body),
         redirect: 'manual',
+        signal,
         // @ts-expect-error undici dispatcher option is not in fetch DOM types
         dispatcher: forNativeFetch(agent),
       });
     } catch (error) {
       const name = (error as { name?: string } | null)?.name;
-      if (name === 'HeadersTimeoutError' || name === 'BodyTimeoutError') {
+      if (
+        signal?.aborted ||
+        name === 'HeadersTimeoutError' ||
+        name === 'BodyTimeoutError'
+      ) {
         return { error: timeoutError() };
       }
       const blockedError = getOutboundUrlBlockedError(error);
@@ -1548,8 +1568,8 @@ export async function dispatchAiRequest(
   const timeoutMs = resolveTimeout(req, family);
   const send = () =>
     family === 'ollama'
-      ? performOllama(built, timeoutMs, networkPolicy)
-      : performFetch(built, timeoutMs, networkPolicy);
+      ? performOllama(built, timeoutMs, networkPolicy, req.signal)
+      : performFetch(built, timeoutMs, networkPolicy, req.signal);
 
   let outcome = await send();
 

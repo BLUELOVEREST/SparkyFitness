@@ -10,9 +10,14 @@ const mockGoals = { calories: 1800, protein: 100, carbs: 200, fat: 60 };
 let mockRemaining = 1256;
 let mockCaloriePreference: NutrientGoalPreferenceEntry | undefined;
 let mockActiveMealPlanDay: ActiveMealPlanDay | undefined;
+let mockIsActingOnBehalf = false;
+let mockWidgetKeys: string[] = [];
 
 jest.mock('@/contexts/ActiveUserContext', () => ({
-  useActiveUser: () => ({ activeUserId: 'test-user' }),
+  useActiveUser: () => ({
+    activeUserId: 'test-user',
+    isActingOnBehalf: mockIsActingOnBehalf,
+  }),
 }));
 jest.mock('@/contexts/PreferencesContext', () => ({
   usePreferences: () => ({
@@ -45,6 +50,7 @@ jest.mock('@/hooks/Diary/useFoodEntries', () => ({
   useCreateFoodEntryMutation: () => ({ mutateAsync: jest.fn() }),
   useDeleteFoodEntryMutation: () => ({ mutateAsync: jest.fn() }),
   useCopyFoodEntriesMutation: () => ({ mutateAsync: jest.fn() }),
+  useCopySingleFoodEntryMutation: () => ({ mutate: jest.fn() }),
   useDeleteFoodEntryMealMutation: () => ({ mutateAsync: jest.fn() }),
 }));
 jest.mock('@/hooks/Foods/useCustomNutrients', () => ({
@@ -53,14 +59,21 @@ jest.mock('@/hooks/Foods/useCustomNutrients', () => ({
 jest.mock('@/hooks/Diary/useMealTypes', () => ({
   useMealTypes: () => ({ data: [] }),
 }));
+jest.mock('@/hooks/Challenges/useChallenges', () => ({
+  useChallengesAvailable: () => ({ available: false, isLoading: false }),
+  useChallenges: () => ({ data: undefined }),
+}));
 jest.mock('@/hooks/useGenericHealth', () => ({
   useDailyHealthMetrics: () => ({ data: [] }),
 }));
 jest.mock('@/pages/Diary/DiaryWidgetGrid', () => ({
   __esModule: true,
-  default: ({ widgets }: { widgets: DiaryWidget[] }) => (
-    <>{widgets.find((widget) => widget.key === 'nutrition')?.render()}</>
-  ),
+  default: ({ widgets }: { widgets: DiaryWidget[] }) => {
+    mockWidgetKeys = widgets.map((widget) => widget.key);
+    return (
+      <>{widgets.find((widget) => widget.key === 'nutrition')?.render()}</>
+    );
+  },
 }));
 jest.mock('@/pages/Diary/NutritionSummaryCard', () => ({
   __esModule: true,
@@ -80,6 +93,7 @@ jest.mock('@/pages/Diary/NutritionSummaryCard', () => ({
 jest.mock('@/pages/Diary/DailyProgress', () => () => null);
 jest.mock('@/pages/Diary/WaterIntake', () => () => null);
 jest.mock('@/pages/Diary/CaffeineCard', () => () => null);
+jest.mock('@/pages/Diary/BloodAlcoholCard', () => () => null);
 jest.mock('@/pages/Diary/MealCard', () => () => null);
 jest.mock('@/pages/Diary/ExerciseCard', () => () => null);
 jest.mock('@/pages/Diary/EditFoodEntryDialog', () => () => null);
@@ -105,6 +119,8 @@ beforeEach(() => {
   mockRemaining = 1256;
   mockCaloriePreference = undefined;
   mockActiveMealPlanDay = undefined;
+  mockIsActingOnBehalf = false;
+  mockWidgetKeys = [];
 });
 
 it('uses the same target ceiling plus credited activity as the energy ring', () => {
@@ -194,4 +210,17 @@ it('keeps summed carb-cycle meal targets fixed despite activity credit and a tar
   expect(screen.getByLabelText('Plan calorie target')).toHaveTextContent(
     /^1500$/
   );
+});
+
+// The server refuses the estimate to a delegate, so the card is owner only.
+it('registers the blood alcohol widget for the owner only', () => {
+  renderDiary();
+  expect(mockWidgetKeys).toContain('bloodAlcohol');
+});
+
+it('does not register the blood alcohol widget when acting on behalf', () => {
+  mockIsActingOnBehalf = true;
+  renderDiary();
+  expect(mockWidgetKeys).not.toContain('bloodAlcohol');
+  expect(mockWidgetKeys).toContain('caffeine');
 });

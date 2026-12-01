@@ -22,6 +22,7 @@ interface FoodSearchDialogProps {
   localDatabaseOnly?: boolean;
   mealType?: string;
   macroRoleFilter?: Food['macro_role'];
+  allowRecipeImport?: boolean;
 }
 
 const FoodSearchDialog = ({
@@ -35,6 +36,7 @@ const FoodSearchDialog = ({
   localDatabaseOnly = false,
   mealType = undefined,
   macroRoleFilter = undefined,
+  allowRecipeImport,
 }: FoodSearchDialogProps) => {
   const { t } = useTranslation();
   return (
@@ -53,6 +55,7 @@ const FoodSearchDialog = ({
           localDatabaseOnly={localDatabaseOnly}
           mealType={mealType}
           macroRoleFilter={macroRoleFilter}
+          allowRecipeImport={allowRecipeImport}
         />
       </DialogContent>
     </Dialog>

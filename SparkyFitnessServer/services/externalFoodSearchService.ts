@@ -2,39 +2,24 @@ import { log } from '../config/logging.js';
 import externalProviderService from './externalProviderService.js';
 import preferenceService from './preferenceService.js';
 import {
-  searchOpenFoodFacts,
-  mapOpenFoodFactsProduct,
-} from '../integrations/openfoodfacts/openFoodFactsService.js';
-import {
-  searchUsdaFoods,
-  mapUsdaBarcodeProduct,
-} from '../integrations/usda/usdaService.js';
-import {
-  mapFatSecretSearchItem,
   mapFatSecretFood,
   foodNutrientCache,
   getFatSecretAccessToken,
 } from '../integrations/fatsecret/fatsecretService.js';
-import { searchYazioFoods } from '../integrations/yazio/yazioService.js';
-import { searchSwissFoods } from '../integrations/swissfood/swissFoodService.js';
-import { searchCanadianNutrientFoods } from '../integrations/cnf/cnfService.js';
 import { searchChinaFoodCompositionFoods } from '../integrations/chinafood/chinaFoodCompositionService.js';
 import { searchBooheeFoods } from '../integrations/boohee/booheeService.js';
 import { searchGrocyFoods } from '../integrations/grocy/grocyFoodService.js';
-import { searchLivsmedelsverketFoods } from '../integrations/livsmedelsverket/livsmedelsverketService.js';
 import { isPublicFoodProvider } from '@workspace/shared';
-import {
-  searchFatSecretFoods,
-  getFatSecretNutrients,
-  searchMealieFoods,
-  searchTandoorFoods,
-  searchNorishFoods,
-} from './foodIntegrationService.js';
+import { getFatSecretNutrients } from './foodIntegrationService.js';
 import {
   rankProviderMatches,
   PARTIAL_SERVING_DATA,
   type ProviderFoodItem,
 } from '../utils/foodRanking.js';
+import {
+  getFoodProviderAdapter,
+  type ProviderCallContext,
+} from '../integrations/foodProviders/index.js';
 
 import type { ProviderType } from '../constants/foodProviders.js';
 import type { OpenFoodFactsCredentialScope } from '../integrations/openfoodfacts/openFoodFactsAuth.js';
@@ -50,6 +35,7 @@ export interface ProviderCredentials {
   app_key?: string;
   base_url?: string;
   is_active?: boolean;
+  provider_options?: Record<string, unknown>;
 }
 
 interface GrocyProviderResponse {
@@ -156,6 +142,8 @@ export async function resolveProviderCredentials(
     app_id: details.app_id ?? undefined,
     app_key: details.app_key ?? undefined,
     base_url: details.base_url ?? undefined,
+    provider_options:
+      (details.provider_options as Record<string, unknown>) ?? undefined,
   };
 }
 
@@ -215,9 +203,10 @@ export interface ProviderSearchOptions {
   providerId?: string;
   autoScale?: boolean;
   includeExternal?: boolean;
+  signal?: AbortSignal;
 }
 
-const EMPTY_PAGINATION = (
+export const EMPTY_PAGINATION = (
   page: number,
   pageSize: number
 ): ProviderSearchPagination => ({
@@ -352,199 +341,20 @@ export async function searchProviderFoods(
   const userPrefs = await preferenceService.getUserPreferences(userId, userId);
   const language = userPrefs?.language || 'en';
 
-  let foods: unknown[] = [];
-  let pagination = EMPTY_PAGINATION(page, pageSize);
+  const ctx: ProviderCallContext = {
+    userId,
+    credentialUserId,
+    providerId,
+    credentials,
+    language,
+    autoScale,
+    signal: opts.signal,
+  };
 
+  let result: ProviderSearchResult;
   switch (providerType) {
-    case 'openfoodfacts': {
-      const offProvider = await resolveOpenFoodFactsProviderId(
-        credentialUserId,
-        providerId
-      );
-      const result = await searchOpenFoodFacts(
-        query,
-        page,
-        language,
-
-        offProvider ? credentialUserId : undefined,
-        offProvider?.id,
-        pageSize,
-        offProvider?.scope ?? 'personal'
-      );
-      const products = (result.products || []).filter(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (p: Record<string, any>) =>
-          p.product_name || p[`product_name_${language}`] || p.product_name_en
-      );
-      foods = products
-        .map((p: Record<string, unknown>) =>
-          mapOpenFoodFactsProduct(p, { autoScale, language })
-        )
-        .filter(Boolean);
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'usda': {
-      const result = await searchUsdaFoods(
-        query,
-        credentials.app_key,
-        page,
-        pageSize
-      );
-      const items = result.foods || [];
-      foods = items.map(mapUsdaBarcodeProduct).filter(Boolean);
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'fatsecret': {
-      const result = await searchFatSecretFoods(
-        query,
-        credentials.app_id,
-        credentials.app_key,
-        page
-      );
-      const rawFoods = result.foods?.food;
-      const items = Array.isArray(rawFoods)
-        ? rawFoods
-        : rawFoods
-          ? [rawFoods]
-          : [];
-      const mapped = items
-        .map(mapFatSecretSearchItem)
-        .filter(
-          (x): x is NonNullable<typeof x> => x !== null && x !== undefined
-        );
-      // Only the first few results get a detail call, so they must be the
-      // ones that will rank first.
-      foods = await enrichFatSecretResults(
-        rankProviderMatches(mapped as ProviderFoodItem[], query),
-        credentials.app_id,
-        credentials.app_key
-      );
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'mealie': {
-      const result = await searchMealieFoods(
-        query,
-        credentials.base_url,
-        credentials.app_key,
-
-        userId,
-        providerId,
-        page
-      );
-      foods = result.items || [];
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'tandoor': {
-      const results = await searchTandoorFoods(
-        query,
-        credentials.base_url,
-        credentials.app_key,
-
-        userId,
-        providerId
-      );
-      foods = results || [];
-      pagination = {
-        page: 1,
-        pageSize: foods.length,
-        totalCount: foods.length,
-        hasMore: false,
-      };
-      break;
-    }
-
-    case 'norish': {
-      const results = await searchNorishFoods(
-        query,
-        credentials.base_url,
-        credentials.app_key,
-
-        userId,
-        providerId
-      );
-      foods = results || [];
-      pagination = {
-        page: 1,
-        pageSize: foods.length,
-        totalCount: foods.length,
-        hasMore: false,
-      };
-      break;
-    }
-
-    case 'yazio': {
-      const result = await searchYazioFoods(query, {
-        username: credentials.app_id,
-        password: credentials.app_key,
-        baseUrl: credentials.base_url,
-        page,
-        pageSize,
-        language,
-      });
-      foods = result.foods || [];
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'swissfood': {
-      const result = await searchSwissFoods(
-        query,
-        page,
-        pageSize,
-        language,
-        credentials.base_url || undefined
-      );
-      foods = result.foods || [];
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'canadian-nutrient-file': {
-      const result = await searchCanadianNutrientFoods(
-        query,
-        page,
-        pageSize,
-        language,
-        credentials.base_url || undefined
-      );
-      foods = result.foods || [];
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'china-food-composition': {
-      const result = await searchChinaFoodCompositionFoods(
-        query,
-        page,
-        pageSize
-      );
-      foods = result.foods || [];
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'boohee': {
-      const result = await searchBooheeFoods(
-        query,
-        credentials.app_key,
-        page,
-        pageSize
-      );
-      foods = result.foods || [];
-      pagination = result.pagination;
-      break;
-    }
-
-    case 'grocy': {
-      const result = await searchGrocyFoods(
+    case 'grocy':
+      result = await searchGrocyFoods(
         query,
         credentials.base_url,
         credentials.app_key,
@@ -552,26 +362,30 @@ export async function searchProviderFoods(
         pageSize,
         includeExternal
       );
-      foods = result.foods || [];
-      pagination = result.pagination;
       break;
-    }
-    case 'livsmedelsverket': {
-      const result = await searchLivsmedelsverketFoods(
+    case 'boohee':
+      result = await searchBooheeFoods(
         query,
+        credentials.app_key,
         page,
-        pageSize,
-        language,
-        credentials.base_url || undefined
+        pageSize
       );
-      foods = result.foods || [];
-      pagination = result.pagination;
       break;
+    case 'china-food-composition':
+      result = await searchChinaFoodCompositionFoods(query, page, pageSize);
+      break;
+    default: {
+      const adapter = getFoodProviderAdapter(providerType);
+      if (!adapter) {
+        throw Object.assign(
+          new Error(`Unsupported provider type: ${providerType}`),
+          { status: 400 }
+        );
+      }
+      result = await adapter.search(ctx, query, page, pageSize);
     }
   }
+  const ranked = rankProviderMatches(result.foods as ProviderFoodItem[], query);
 
-  // All VALID_PROVIDER_TYPES are food providers, so this covers every case above.
-  const ranked = rankProviderMatches(foods as ProviderFoodItem[], query);
-
-  return { foods: ranked, pagination };
+  return { foods: ranked, pagination: result.pagination };
 }

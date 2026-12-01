@@ -188,11 +188,9 @@ export async function apiCall<T>(
   }
 
   if (options?.body) {
-    logging.debug(
-      userLoggingLevel,
-      `API Call: Request body for ${endpoint}:`,
-      sensitiveBody ? '[redacted]' : options.body
-    );
+    // Do not log the request body: it can contain health data, passwords, and
+    // integration credentials, which must never reach the browser console even
+    // at the user's DEBUG log level.
     if (!options.isFormData && typeof options.body === 'object') {
       config.body = JSON.stringify(options.body);
     } else {
@@ -203,8 +201,7 @@ export async function apiCall<T>(
   try {
     logging.debug(
       userLoggingLevel,
-      `API Call: Sending request to ${url} with config:`,
-      sensitiveBody ? { ...config, body: '[redacted]' } : config
+      `API Call: Sending ${config.method ?? 'GET'} request to ${url}`
     );
     const response = await fetch(url, config);
     logging.debug(

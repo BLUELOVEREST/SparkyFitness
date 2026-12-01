@@ -1,4 +1,3 @@
-import chatRepository from '../models/chatRepository.js';
 import globalSettingsRepository from '../models/globalSettingsRepository.js';
 import preferenceRepository from '../models/preferenceRepository.js';
 import { log } from '../config/logging.js';
@@ -6,10 +5,8 @@ import {
   dispatchAiRequest,
   type DispatchErrorCategory,
   type JsonSchemaNode,
-  type ProviderConfig,
 } from '../ai/providerDispatch.js';
-import { resolveAiProfileSettings } from '../ai/profileSettings.js';
-import { resolveAiNetworkPolicy } from '../utils/outboundUrlPolicy.js';
+import { resolveTextAiProvider } from '../ai/resolveTextAiProvider.js';
 import {
   aiProviderRawResponseSchema,
   isAiConvertibleUnit,
@@ -160,38 +157,20 @@ export async function estimateUnitConversion(
   }
 
   // 3. Resolve provider.
-  const setting = await chatRepository.getActiveAiServiceSetting(userId);
-  if (!setting) {
+  const resolved = await resolveTextAiProvider(userId, actorIsAdmin);
+  if (!resolved) {
     throw new NoAiServiceError();
   }
-  const aiService = await chatRepository.getAiServiceSettingForBackend(
-    setting.id,
-    userId
-  );
-  if (!aiService) {
-    throw new NoAiServiceError();
-  }
-
-  const profile = resolveAiProfileSettings(
-    'structured',
-    aiService.profile_settings,
-    aiService.max_tokens
-  );
-  const provider: ProviderConfig = {
-    service_type: aiService.service_type,
-    api_key: aiService.api_key ?? undefined,
-    model_name: aiService.model_name ?? undefined,
-    custom_url: aiService.custom_url ?? undefined,
-    max_tokens: profile.max_tokens,
-    reasoning_effort: profile.reasoning_effort,
-    extra_body_json: profile.extra_body_json,
-  };
+  const { provider, networkPolicy, structuredProfile: profile } = resolved;
+  provider.max_tokens = profile.max_tokens;
+  provider.reasoning_effort = profile.reasoning_effort;
+  provider.extra_body_json = profile.extra_body_json;
 
   // 4. Build prompt + dispatch. The helper owns the api-key/custom-url checks,
   // per-provider structured-output strategy, and JSON parsing.
   const result = await dispatchAiRequest({
     provider,
-    networkPolicy: await resolveAiNetworkPolicy(aiService, actorIsAdmin),
+    networkPolicy,
     prompt: buildPrompt({
       foodName: params.foodName,
       brand: params.brand,

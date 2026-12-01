@@ -41,6 +41,9 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - name: Install mobile workspace dependencies
         run: pnpm install --frozen-lockfile --filter sparkyfitnessmobile...
+      - name: Typecheck mobile
+        working-directory: SparkyFitnessMobile
+        run: pnpm run typecheck
       - name: Run full mobile lint
         working-directory: SparkyFitnessMobile
         run: pnpm run lint

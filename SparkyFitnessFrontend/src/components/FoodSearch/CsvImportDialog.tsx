@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/dialog';
 import ImportFromCSV from '../../pages/Foods/FoodImportFromCSV.tsx';
 import { useTranslation } from 'react-i18next';
+import { useState } from 'react';
 import { FoodDataForBackend } from '@/types/food.ts';
 
 interface CsvImportDialogProps {
@@ -24,10 +25,16 @@ export const CsvImportDialog = ({
   onSave,
 }: CsvImportDialogProps) => {
   const { t } = useTranslation();
+  const [dirty, setDirty] = useState(false);
+  const handleOpenChange = (open: boolean) => {
+    if (!open) setDirty(false);
+    onOpenChange(open);
+  };
   return (
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
+    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
       <DialogContent
         requireConfirmation
+        confirmWhen={dirty}
         className="w-[95vw] max-w-[1600px] max-h-[90vh] overflow-y-auto"
       >
         <DialogHeader>
@@ -41,7 +48,13 @@ export const CsvImportDialog = ({
             )}
           </DialogDescription>
         </DialogHeader>
-        <ImportFromCSV onSave={onSave} />
+        <ImportFromCSV
+          onSave={async (foods, overwrite) => {
+            await onSave(foods, overwrite);
+            setDirty(false);
+          }}
+          onDirtyChange={setDirty}
+        />
       </DialogContent>
     </Dialog>
   );

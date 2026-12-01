@@ -1476,6 +1476,21 @@ describe('dispatchAiRequest — error categories', () => {
     if (!result.ok) expect(result.category).toBe('upstream_error');
   });
 
+  it('passes caller cancellation to an in-flight provider request', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn((_url: string, options?: RequestInit) => {
+      controller.abort();
+      return Promise.reject(options?.signal?.reason);
+    });
+    global.fetch = fetchMock as typeof global.fetch;
+    const result = await dispatchAiRequest({
+      ...baseRequest(),
+      signal: controller.signal,
+    });
+    expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(result).toMatchObject({ ok: false, category: 'timeout' });
+  });
+
   it('openai message.refusal → refused', async () => {
     mockFetch(openAiBody('', { refusal: "I can't help with that" }));
     const result = await dispatchAiRequest(baseRequest());

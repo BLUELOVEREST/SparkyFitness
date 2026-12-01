@@ -1,5 +1,9 @@
 import { ExternalDataProvider } from '@/pages/Settings/ExternalProviderSettings';
 import { DataProvider } from '@/types/settings';
+import {
+  MCP_SERVER_PROVIDER_TYPE,
+  getFoodProviderMetadata,
+} from '@workspace/shared';
 
 export const providerRequirements: Record<string, string[]> = {
   mealie: ['base_url', 'app_key'],
@@ -21,6 +25,7 @@ export const providerRequirements: Record<string, string[]> = {
   hevy: ['app_key'],
   liftosaur: ['app_key'],
   intervals: ['app_id', 'app_key'],
+  zeppbridge: ['base_url', 'app_key'],
   yazio: ['app_id', 'app_key', 'yazio_client_id', 'yazio_client_secret'],
   coros_mcp: [],
 };
@@ -38,6 +43,10 @@ const providerFieldLabels: Record<string, Record<string, string>> = {
   intervals: {
     app_id: 'Athlete ID',
     app_key: 'API Key',
+  },
+  zeppbridge: {
+    base_url: 'ZeppBridge URL',
+    app_key: 'Pull token',
   },
 };
 
@@ -62,6 +71,8 @@ const PROVIDERS_WITHOUT_APP_ID = [
   'free-exercise-db',
   'wger',
   'liftosaur',
+  'zeppbridge',
+  MCP_SERVER_PROVIDER_TYPE,
 ];
 const OAUTH_TOKEN_PROVIDERS = [
   'googlehealth',
@@ -82,6 +93,8 @@ const PROVIDERS_WITH_BASE_URL = [
   'free-exercise-db',
   'openfoodfacts',
   'coros_mcp',
+  'zeppbridge',
+  MCP_SERVER_PROVIDER_TYPE,
 ];
 
 export const providerUsesBaseUrl = (providerType?: string | null) =>
@@ -98,19 +111,36 @@ export const providerUsesStoredApiKey = (providerType?: string | null) =>
     'withings',
   ].includes(providerType || '');
 
+/**
+ * Whether a type is offered in the add and edit forms. The admin's global
+ * providers leave out strictly private types, which are personal, except the
+ * MCP tool server: it is strictly private so it is never shared, yet only an
+ * admin may add one. The personal form never offers it. Grocy is the fork's
+ * explicit exception: it can be configured either personally or globally.
+ */
+export const isProviderTypeOffered = (
+  type: { id: string; is_strictly_private?: boolean | null },
+  isAdminMode: boolean
+): boolean =>
+  type.id === MCP_SERVER_PROVIDER_TYPE
+    ? isAdminMode
+    : type.id === 'grocy' || !isAdminMode || !type.is_strictly_private;
+
 export const getSelectableProviderTypeOptions = (
   providerTypes: Array<{
     id: string;
     display_name: string;
     is_strictly_private?: boolean | null;
   }> = [],
-  _isAdminMode = false
+  isAdminMode = false
 ) =>
-  providerTypes.map((type) => ({
-    value: type.id,
-    label: type.display_name,
-    is_strictly_private: type.is_strictly_private,
-  }));
+  providerTypes
+    .filter((type) => isProviderTypeOffered(type, isAdminMode))
+    .map((type) => ({
+      value: type.id,
+      label: type.display_name,
+      is_strictly_private: type.is_strictly_private,
+    }));
 
 export const encodeYazioAppId = (
   username?: string | null,
@@ -171,7 +201,14 @@ export const validateProvider = (
 ): string | null => {
   if (!provider.provider_name) return 'Please fill in the provider name';
 
-  let requiredFields = providerRequirements[provider.provider_type || ''] || [];
+  let requiredFields = providerRequirements[provider.provider_type || ''];
+  if (
+    !requiredFields &&
+    getFoodProviderMetadata(provider.provider_type)?.credentials === 'api_key'
+  ) {
+    requiredFields = ['app_key'];
+  }
+  requiredFields = requiredFields || [];
   let fieldLabels = providerFieldLabels[provider.provider_type || ''] || {};
 
   if (providerTypes && provider.provider_type) {
@@ -358,4 +395,23 @@ export const resolveSettingsFoodProviderValue = (
     (p) => p.id === defaultFoodDataProviderId
   );
   return stored?.id ?? foodProviderOptions[0]?.id ?? '';
+};
+
+/**
+ * Example base URL for self-hosted data provider inputs.
+ * Uses RFC 2606 reserved domains (example.com) to avoid real domain squatting or phishing risks.
+ */
+export const getProviderBaseUrlExample = (providerType?: string): string => {
+  switch (providerType) {
+    case 'norish':
+      return 'https://norish.example.com';
+    case 'tandoor':
+      return 'http://tandoor.example.com';
+    case 'mealie':
+      return 'http://mealie.example.com';
+    default:
+      return providerType
+        ? `http://${providerType}.example.com`
+        : 'http://mealie.example.com';
+  }
 };

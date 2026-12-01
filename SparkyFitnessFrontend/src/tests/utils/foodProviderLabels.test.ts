@@ -15,6 +15,9 @@ describe('getProviderDisplayName', () => {
     ['swissfood', 'SwissFood'],
     ['canadian-nutrient-file', 'Canadian Nutrient File'],
     ['livsmedelsverket', 'Swedish Food Agency (Livsmedelsverket)'],
+    ['cooktool', 'CookTool'],
+    ['nutrientgraph', 'NutrientGraph'],
+    ['food-info', 'Food Info'],
     ['nutritionix', 'Nutritionix'],
   ])('maps %s to %s', (providerType: string, expected: string) => {
     expect(getProviderDisplayName(providerType)).toBe(expected);
@@ -44,5 +47,8 @@ describe('FOOD_PROVIDER_TYPES', () => {
     expect(FOOD_PROVIDER_TYPES).toContain('china-food-composition');
     expect(FOOD_PROVIDER_TYPES).toContain('boohee');
     expect(FOOD_PROVIDER_TYPES).toContain('grocy');
+    expect(FOOD_PROVIDER_TYPES).toContain('cooktool');
+    expect(FOOD_PROVIDER_TYPES).toContain('nutrientgraph');
+    expect(FOOD_PROVIDER_TYPES).toContain('food-info');
   });
 });

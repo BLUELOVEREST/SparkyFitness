@@ -1,14 +1,18 @@
 import { vi, beforeEach, describe, expect, it } from 'vitest';
+import type { PoolClient } from 'pg';
+import { getClient } from '../db/poolManager.js';
 import measurementService from '../services/measurementService.js';
 import measurementRepository from '../models/measurementRepository.js';
 import waterContainerRepository from '../models/waterContainerRepository.js';
 import {
   AdjustWaterIntakeAmountBodySchema,
   UpsertWaterIntakeBodySchema,
+  LogWaterIntakeAmountBodySchema,
 } from '../schemas/measurementSchemas.js';
 // Mock the repository functions
 vi.mock('../models/measurementRepository');
 vi.mock('../models/waterContainerRepository');
+vi.mock('../db/poolManager.js', { spy: true });
 // upsertWaterIntake now returns totals through hydrationTotalsService, the
 // same owner the GET uses, so the preference read and the food-water read
 // have to be mocked here too.
@@ -94,6 +98,7 @@ describe('Measurement Service - Water Intake', () => {
         expect(result.success).toBe(true);
       });
     });
+
     describe('AdjustWaterIntakeAmountBodySchema', () => {
       it('should accept positive and negative exact ml adjustments', () => {
         expect(
@@ -116,6 +121,48 @@ describe('Measurement Service - Water Intake', () => {
           water_ml: 0,
         });
         expect(result.success).toBe(false);
+      });
+    });
+
+    describe('LogWaterIntakeAmountBodySchema', () => {
+      it('accepts a positive amount', () => {
+        const result = LogWaterIntakeAmountBodySchema.safeParse({
+          entry_date: '2023-01-01',
+          water_ml: 180,
+        });
+        expect(result.success).toBe(true);
+      });
+
+      it('rejects a zero amount', () => {
+        const result = LogWaterIntakeAmountBodySchema.safeParse({
+          entry_date: '2023-01-01',
+          water_ml: 0,
+        });
+        expect(result.success).toBe(false);
+      });
+
+      it('rejects a negative amount', () => {
+        const result = LogWaterIntakeAmountBodySchema.safeParse({
+          entry_date: '2023-01-01',
+          water_ml: -50,
+        });
+        expect(result.success).toBe(false);
+      });
+
+      it('rejects a missing entry_date', () => {
+        const result = LogWaterIntakeAmountBodySchema.safeParse({
+          water_ml: 180,
+        });
+        expect(result.success).toBe(false);
+      });
+
+      it('accepts an optional client_id', () => {
+        const result = LogWaterIntakeAmountBodySchema.safeParse({
+          entry_date: '2023-01-01',
+          water_ml: 180,
+          client_id: '33333333-3333-4333-8333-333333333333',
+        });
+        expect(result.success).toBe(true);
       });
     });
   });
@@ -293,7 +340,9 @@ describe('Measurement Service - Water Intake', () => {
         'manual',
         null,
         null,
-        1.0
+        1.0,
+        undefined,
+        null
       );
       expect(
         measurementRepository.recomputeWaterAggregateForUser
@@ -325,7 +374,9 @@ describe('Measurement Service - Water Intake', () => {
         'manual',
         null,
         null,
-        1.0
+        1.0,
+        undefined,
+        null
       );
       expect(
         measurementRepository.recomputeWaterAggregateForUser
@@ -490,13 +541,15 @@ describe('Measurement Service - Water Intake', () => {
       const mockUserId = 'test-user-id';
       const mockEntryDate = '2023-01-01';
       const mockTotal = { water_ml: 850, entry_date: mockEntryDate };
+      const query = vi.fn().mockResolvedValue({ rows: [] });
+      const release = vi.fn();
+      const client = { query, release } as unknown as PoolClient;
+      vi.mocked(getClient).mockResolvedValueOnce(client);
       // @ts-expect-error TS(2339): Property 'mockResolvedValue' does not exist on typ... Remove this comment to see the full error message
       measurementRepository.insertWaterIntakeLog.mockResolvedValue({
         id: 'log-1',
         water_ml: 350,
       });
-      // @ts-expect-error TS(2339): Property 'mockResolvedValue' does not exist on typ... Remove this comment to see the full error message
-      measurementRepository.incrementWaterData.mockResolvedValue({});
       // @ts-expect-error TS(2339): Property 'mockResolvedValue' does not exist on typ... Remove this comment to see the full error message
       measurementRepository.getWaterIntakeByDate.mockResolvedValue(mockTotal);
 
@@ -514,15 +567,24 @@ describe('Measurement Service - Water Intake', () => {
         350,
         null,
         null,
-        'manual'
+        'manual',
+        null,
+        null,
+        null,
+        client,
+        null
       );
-      expect(measurementRepository.incrementWaterData).toHaveBeenCalledWith(
+      expect(
+        measurementRepository.recomputeWaterAggregate
+      ).toHaveBeenCalledWith(
+        client,
         mockUserId,
         mockUserId,
-        350,
         mockEntryDate,
         'manual'
       );
+      expect(query.mock.calls.map(([sql]) => sql)).toEqual(['BEGIN', 'COMMIT']);
+      expect(release).toHaveBeenCalledOnce();
       expect(result).toEqual(mockTotal);
     });
 
