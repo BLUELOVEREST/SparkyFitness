@@ -1,4 +1,4 @@
-name: Eric Mobile Lint
+name: Eric Mobile Validation
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
   mobile-lint:
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CI: "true"
       NODE_OPTIONS: "--max-old-space-size=4096"

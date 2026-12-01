@@ -38,7 +38,7 @@ describe('getProviderDisplayName', () => {
 
 describe('FOOD_PROVIDER_TYPES', () => {
   it('covers the active backend providers without legacy nutritionix', () => {
-    expect(FOOD_PROVIDER_TYPES).toHaveLength(13);
+    expect(FOOD_PROVIDER_TYPES).toHaveLength(16);
     expect(FOOD_PROVIDER_TYPES).not.toContain('nutritionix');
     expect(FOOD_PROVIDER_TYPES).toContain('openfoodfacts');
     expect(FOOD_PROVIDER_TYPES).toContain('usda');

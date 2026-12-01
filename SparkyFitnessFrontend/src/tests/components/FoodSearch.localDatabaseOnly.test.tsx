@@ -33,6 +33,10 @@ jest.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 
+jest.mock('@/contexts/ActiveUserContext', () => ({
+  useActiveUser: () => ({ activeUserId: 'user-1', isActingOnBehalf: false }),
+}));
+
 jest.mock('@/hooks/use-toast', () => ({
   toast: jest.fn(),
 }));
