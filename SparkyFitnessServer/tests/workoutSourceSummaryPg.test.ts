@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { endPool, getClient, getSystemClient } from '../db/poolManager.js';
@@ -23,6 +24,59 @@ describe.runIf(enabled)('native workout totals in PostgreSQL', () => {
         [owner, `${owner}@sparkygym.example.test`]
       );
     } finally {
+      client.release();
+    }
+  });
+  it('backfills a completed openGym session without weakening ordinary writes', async () => {
+    const migration = readFileSync(
+      new URL(
+        '../db/migrations/20261110120000_add_workout_session_lifecycle.sql',
+        import.meta.url
+      ),
+      'utf8'
+    );
+    const preset = randomUUID();
+    const entry = randomUUID();
+    const client = await getSystemClient();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('app.sparkygym_import','on',true)");
+      await client.query(
+        `INSERT INTO exercise_preset_entries(id,user_id,name,entry_date,source,finished_at)
+         VALUES($1,$2,'Imported historical session','2026-10-30','opengym',NULL)`,
+        [preset, owner]
+      );
+      await client.query(
+        `INSERT INTO exercise_entries(id,user_id,exercise_preset_entry_id,exercise_name,duration_minutes,calories_burned,entry_date,source)
+         VALUES($1,$2,$3,'Imported exercise',0,0,'2026-10-30','opengym')`,
+        [entry, owner, preset]
+      );
+      await client.query(
+        `INSERT INTO exercise_entry_sets(exercise_entry_id,set_number,completed_at)
+         VALUES($1,1,'2026-10-30T07:00:00Z')`,
+        [entry]
+      );
+      await client.query(
+        "SELECT set_config('app.sparkygym_import','off',true)"
+      );
+      await client.query(migration);
+      await client.query(migration);
+      const result = await client.query(
+        `SELECT finished_at IS NOT NULL AS finished, source, revision
+         FROM exercise_preset_entries WHERE id=$1`,
+        [preset]
+      );
+      expect(result.rows).toEqual([
+        { finished: true, source: 'opengym', revision: 1 },
+      ]);
+      await expect(
+        client.query(
+          "UPDATE exercise_preset_entries SET name='Changed' WHERE id=$1",
+          [preset]
+        )
+      ).rejects.toMatchObject({ code: 'P7001' });
+    } finally {
+      await client.query('ROLLBACK');
       client.release();
     }
   });

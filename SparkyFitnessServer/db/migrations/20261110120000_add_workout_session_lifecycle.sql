@@ -29,16 +29,43 @@ COMMENT ON COLUMN public.exercise_preset_entries.revision IS
 -- would otherwise surface as in_progress. Stamp them finished at their last
 -- update so historical workouts read as completed (or partial where sets were
 -- skipped).
-UPDATE public.exercise_preset_entries AS pe
-SET finished_at = pe.updated_at
-WHERE pe.finished_at IS NULL
-  AND EXISTS (
-      SELECT 1
-      FROM public.exercise_entry_sets AS ees
-      JOIN public.exercise_entries AS ee ON ee.id = ees.exercise_entry_id
-      WHERE ee.exercise_preset_entry_id = pe.id
-        AND ees.completed_at IS NOT NULL
-  );
+DO $$
+DECLARE
+  guard_mode "char";
+BEGIN
+  -- The fork's source guard protects app writes to openGym records, but this
+  -- backfill also needs to classify existing imported sessions. The migration
+  -- transaction holds the table's DDL lock until the original mode is restored.
+  SELECT tgenabled INTO guard_mode
+  FROM pg_catalog.pg_trigger
+  WHERE tgrelid = 'public.exercise_preset_entries'::regclass
+    AND tgname = 'sparkygym_guard_exercise_preset_entries';
+
+  IF guard_mode IN ('O', 'A') THEN
+    ALTER TABLE public.exercise_preset_entries
+      DISABLE TRIGGER sparkygym_guard_exercise_preset_entries;
+  END IF;
+
+  UPDATE public.exercise_preset_entries AS pe
+  SET finished_at = pe.updated_at
+  WHERE pe.finished_at IS NULL
+    AND EXISTS (
+        SELECT 1
+        FROM public.exercise_entry_sets AS ees
+        JOIN public.exercise_entries AS ee ON ee.id = ees.exercise_entry_id
+        WHERE ee.exercise_preset_entry_id = pe.id
+          AND ees.completed_at IS NOT NULL
+    );
+
+  IF guard_mode = 'A' THEN
+    ALTER TABLE public.exercise_preset_entries
+      ENABLE ALWAYS TRIGGER sparkygym_guard_exercise_preset_entries;
+  ELSIF guard_mode = 'O' THEN
+    ALTER TABLE public.exercise_preset_entries
+      ENABLE TRIGGER sparkygym_guard_exercise_preset_entries;
+  END IF;
+END;
+$$;
 
 -- Backfill (continued): legacy live sessions ("sparky") with no checked sets
 -- were never finished by builds in the field (they predate finished_at), so
