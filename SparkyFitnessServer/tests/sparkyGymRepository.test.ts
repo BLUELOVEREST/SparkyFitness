@@ -206,6 +206,16 @@ describe('SparkyGym owner transactions', () => {
       )
     ).rejects.toThrow('event_conflict');
   });
+  it('reads the latest notification as a numeric cursor without replaying the log', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{ id: '1087' }] });
+    await expect(
+      repository.getNotificationHead(connection.user_id)
+    ).resolves.toBe('1087');
+    expect(db.query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('ORDER BY n.id DESC LIMIT 1'),
+      [connection.user_id]
+    );
+  });
   it('requires a snapshot for a compacted notification cursor', async () => {
     db.query.mockResolvedValue({
       rows: [{ first_cursor: '20', last_cursor: '30', has_cursor: false }],

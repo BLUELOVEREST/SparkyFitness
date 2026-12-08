@@ -1,9 +1,10 @@
 import { act, renderHook } from '@testing-library/react';
 import { useSparkyGymNotifications } from '@/hooks/Integrations/useSparkyGymNotifications';
 const invalidateQueries = jest.fn();
+const queryClient = { invalidateQueries };
 let delegate = false;
 jest.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries }),
+  useQueryClient: () => queryClient,
 }));
 jest.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: 'owner' } }),
@@ -22,6 +23,7 @@ describe('owner notification replay', () => {
     ) => listeners.set(event, listener),
   }));
   beforeEach(() => {
+    jest.useFakeTimers();
     jest.clearAllMocks();
     listeners.clear();
     delegate = false;
@@ -31,46 +33,78 @@ describe('owner notification replay', () => {
       value: Source,
     });
   });
-  it('deduplicates committed replay IDs and closes on unmount', () => {
+  afterEach(() => jest.useRealTimers());
+
+  const send = (id: string, resource: string) =>
+    listeners.get('committed')?.({
+      type: 'committed',
+      lastEventId: id,
+      data: JSON.stringify({ resource }),
+    });
+  const flush = () => act(() => jest.runOnlyPendingTimers());
+  const includes = (...queryKey: string[]) =>
+    invalidateQueries.mock.calls[0]?.[0].predicate({ queryKey });
+
+  it('starts at the latest checkpoint and coalesces related changes', () => {
     const { unmount } = renderHook(() => useSparkyGymNotifications());
-    act(() =>
-      listeners.get('committed')?.({ type: 'committed', lastEventId: '4' })
+    expect(Source).toHaveBeenCalledWith(
+      '/api/integrations/sparkygym/notifications?start=latest',
+      { withCredentials: true }
     );
-    act(() =>
-      listeners.get('committed')?.({ type: 'committed', lastEventId: '4' })
-    );
+    act(() => {
+      listeners.get('checkpoint')?.({
+        type: 'checkpoint',
+        lastEventId: '1087',
+      });
+      send('1088', 'workout');
+      send('1089', 'personal_media');
+      send('1089', 'personal_media');
+    });
+    flush();
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
-    const predicate = invalidateQueries.mock.calls[0][0].predicate as (query: {
-      queryKey: string[];
-    }) => boolean;
-    for (const root of [
-      'exerciseEntries',
-      'dailyProgress',
-      'exercises',
-      'reports',
-      'checkIn',
-      'imported-progress-photos',
-    ])
-      expect(predicate({ queryKey: [root] })).toBe(true);
+    expect(includes('exerciseEntries')).toBe(true);
+    expect(includes('dailyProgress')).toBe(true);
+    expect(includes('imported-progress-photos')).toBe(true);
+    expect(includes('goals', 'daily')).toBe(true);
+    expect(includes('onboarding')).toBe(false);
+    expect(includes('goals')).toBe(false);
     unmount();
     expect(close).toHaveBeenCalled();
+  });
+  it('coalesces a large burst of connection notifications without refreshing home data', () => {
+    renderHook(() => useSparkyGymNotifications());
+    act(() => {
+      for (let id = 1; id <= 1087; id++) send(String(id), 'connection');
+    });
+    flush();
+    expect(invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(includes('sparkyGym')).toBe(true);
+    expect(includes('dailyProgress')).toBe(false);
+    expect(includes('goals', 'daily')).toBe(false);
+    expect(includes('onboarding')).toBe(false);
+    expect(includes('exerciseEntries')).toBe(false);
+  });
+  it('resumes from the snapshot recovery cursor on visibility reconnect', () => {
+    const { unmount } = renderHook(() => useSparkyGymNotifications());
+    act(() =>
+      listeners.get('snapshot-required')?.({
+        type: 'snapshot-required',
+        lastEventId: '1087',
+      })
+    );
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(Source.mock.calls.at(-1)?.[0]).toBe(
+      '/api/integrations/sparkygym/notifications?cursor=1087'
+    );
+    flush();
+    expect(invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(includes('imported-progress-photos')).toBe(true);
+    expect(includes('unrelated')).toBe(false);
+    unmount();
   });
   it('does not subscribe while delegated', () => {
     delegate = true;
     renderHook(() => useSparkyGymNotifications());
     expect(Source).not.toHaveBeenCalled();
-  });
-  it('invalidates imported photos on snapshot recovery', () => {
-    renderHook(() => useSparkyGymNotifications());
-    act(() =>
-      listeners.get('snapshot-required')?.({ type: 'snapshot-required' })
-    );
-    const predicate = invalidateQueries.mock.calls[0][0].predicate as (query: {
-      queryKey: string[];
-    }) => boolean;
-    expect(predicate({ queryKey: ['imported-progress-photos', 'owner'] })).toBe(
-      true
-    );
-    expect(predicate({ queryKey: ['unrelated'] })).toBe(false);
   });
 });

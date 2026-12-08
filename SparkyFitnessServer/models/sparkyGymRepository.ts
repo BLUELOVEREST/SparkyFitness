@@ -378,6 +378,15 @@ export async function appendNotification(
   );
   return sparkyGymNotificationSchema.parse(result.rows[0]);
 }
+export async function getNotificationHead(owner: string): Promise<string> {
+  const result = await ownerQuery<{ id: string }>(
+    owner,
+    'SELECT n.id::text FROM sparkygym_notifications n WHERE n.user_id=$1 ORDER BY n.id DESC LIMIT 1',
+    [owner]
+  );
+  return result.rows[0]?.id ?? '0';
+}
+
 export async function replayNotifications(
   owner: string,
   after = '0',

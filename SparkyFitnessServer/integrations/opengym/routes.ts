@@ -303,10 +303,13 @@ export function createSparkyGymOwnerRouter(
       if (!res.writableEnded) res.end();
     };
     try {
+      const requestedCursor = req.get('last-event-id') ?? req.query.cursor;
+      let startAtLatest =
+        requestedCursor === undefined && req.query.start === 'latest';
       let cursor = z
         .string()
         .regex(/^\d{1,19}$/)
-        .parse(req.get('last-event-id') ?? req.query.cursor ?? '0');
+        .parse(requestedCursor ?? '0');
       if (BigInt(cursor) > 9223372036854775807n)
         throw new IntegrationError(400, 'invalid_notification_cursor');
       const drain = async () => {
@@ -314,6 +317,15 @@ export function createSparkyGymOwnerRouter(
         if (busy || closed) return;
         busy = true;
         try {
+          if (startAtLatest) {
+            // The subscription is already installed, so commits racing this read wake the drain.
+            cursor = await repository.getNotificationHead(
+              req.authenticatedUserId
+            );
+            if (closed) return;
+            startAtLatest = false;
+            res.write(`id: ${cursor}\nevent: checkpoint\ndata: {}\n\n`);
+          }
           let sent = 0;
           do {
             dirty = false;

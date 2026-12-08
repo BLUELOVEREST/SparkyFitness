@@ -11,9 +11,46 @@ import {
   IntegrationError,
   SparkyGymService,
 } from '../integrations/opengym/service.js';
+import { sparkyGymRuntime } from '../integrations/opengym/runtime.js';
+import * as repository from '../models/sparkyGymRepository.js';
 
 afterEach(() => vi.restoreAllMocks());
 describe('real owner HTTP boundary', () => {
+  it.each([
+    { lastEventId: undefined, cursor: '1087', checkpoint: true },
+    { lastEventId: '1090', cursor: '1090', checkpoint: false },
+  ])(
+    'starts a live stream at the head or resumes at Last-Event-ID ($cursor)',
+    async ({ lastEventId, cursor, checkpoint }) => {
+      const owner = randomUUID();
+      const head = vi
+        .spyOn(repository, 'getNotificationHead')
+        .mockResolvedValue('1087');
+      const replay = vi
+        .spyOn(repository, 'replayNotificationPage')
+        .mockResolvedValue({
+          snapshot_required: true,
+          notifications: [],
+          last_cursor: '1091',
+        });
+      vi.spyOn(sparkyGymRuntime, 'subscribe').mockReturnValue(() => {});
+      const app = express();
+      app.use((req, _res, next) => {
+        req.authenticatedUserId = owner;
+        req.userId = owner;
+        next();
+      });
+      app.use('/gym', createSparkyGymOwnerRouter());
+      const response = request(app).get('/gym/notifications?start=latest');
+      if (lastEventId) response.set('Last-Event-ID', lastEventId);
+      const result = await response.expect(200);
+      expect(result.text.includes('id: 1087\nevent: checkpoint')).toBe(
+        checkpoint
+      );
+      expect(head).toHaveBeenCalledTimes(checkpoint ? 1 : 0);
+      expect(replay).toHaveBeenCalledExactlyOnceWith(owner, cursor);
+    }
+  );
   it('uses the authenticated actor, never the active delegated subject', async () => {
     const service = new SparkyGymService();
     const owner = randomUUID();
