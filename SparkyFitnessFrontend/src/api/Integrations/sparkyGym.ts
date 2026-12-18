@@ -1,6 +1,7 @@
 import {
   sparkyGymCreateInvitationRequestSchema,
   sparkyGymStatusResponseSchema,
+  openGymFatigueSchema,
   sparkyGymControlResponseSchema,
   sparkyGymInvitationResponseSchema,
   sparkyGymPurgeRequestSchema,
@@ -13,6 +14,9 @@ const root = '/integrations/sparkygym';
 export type SparkyGymAction =
   'approve' | 'pause' | 'resume' | 'revoke' | 'snapshot' | 'purge';
 
+export async function getOpenGymFatigue() {
+  return openGymFatigueSchema.parse(await apiCall<unknown>(root + '/fatigue'));
+}
 export async function getSparkyGymStatus() {
   return sparkyGymStatusResponseSchema.parse(await apiCall<unknown>(root));
 }

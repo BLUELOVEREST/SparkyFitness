@@ -1,5 +1,6 @@
 import {
   defaultBodyFigure,
+  fatigueByRegion,
   figureKeyForMuscle,
   heatLevel,
   setsForMuscleKey,
@@ -7,6 +8,16 @@ import {
 } from '@workspace/shared';
 
 describe('muscle heatmap matching', () => {
+  it('uses the highest fatigue for a shared region and keeps undrawn muscles', () => {
+    expect(
+      fatigueByRegion([
+        { muscle: 'front-delts', percent: 65 },
+        { muscle: 'rear-delts', percent: 50 },
+        { muscle: 'lower-back', percent: 29 },
+        { muscle: 'hip-flexors', percent: 31 },
+      ])
+    ).toEqual({ shoulders: 65, 'lower back': 29, 'hip flexors': 31 });
+  });
   it('matches HealthKit title case onto SVG schema names', () => {
     expect(setsForMuscleKey('biceps', { Biceps: 8, biceps: 2 })).toBe(10);
     expect(setsForMuscleKey('abdominals', { Abs: 4, Abdominals: 1 })).toBe(5);

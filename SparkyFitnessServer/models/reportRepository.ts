@@ -597,6 +597,13 @@ async function getExerciseEntries(
          ee.force AS exercise_force,
          ee.mechanic AS exercise_mechanic,
          ee.modality AS exercise_modality,
+         CASE WHEN ee.source = 'opengym' THEN (
+           SELECT d.detail_data->'strength'
+           FROM exercise_entry_activity_details d
+           WHERE d.exercise_entry_id = ee.id AND d.provider_name = 'opengym'
+             AND d.detail_type = 'sparkygym_workout_v1'
+           LIMIT 1
+         ) END AS opengym_strength,
          COALESCE(epe.workout_format, 'standard') AS workout_format,
          COALESCE(
            (SELECT json_agg(set_data ORDER BY set_data.set_number)
@@ -816,6 +823,20 @@ const ENTRY_DURATION_SQL = `COALESCE(
   0
 )`;
 
+// A timed openGym session is one observation, including when it has no
+// children. Only fall back to individual entries if the parent has no clock.
+const TIMED_OPENGYM_SQL = `WITH timed_opengym AS (
+  SELECT id, entry_date, created_at, name,
+         (source_summary->>'duration_seconds')::numeric / 60 AS minutes
+  FROM exercise_preset_entries
+  WHERE user_id = $1 AND source = 'opengym'
+    AND entry_date BETWEEN $2 AND $3
+    AND (source_summary->>'duration_seconds')::numeric > 0
+)`;
+const OUTSIDE_TIMED_OPENGYM_SQL = `NOT EXISTS (
+  SELECT 1 FROM timed_opengym p WHERE p.id = ee.exercise_preset_entry_id
+)`;
+
 /**
  * Every logged workout in the range with just what training load needs: its
  * day, length and average heart rate. Synced calorie summaries are not
@@ -838,7 +859,8 @@ async function getTrainingLoadSessions(
     const result = await client.query(
       // A workout logged without a duration still has its sets: their timing
       // (seconds, per set) stands in for the length before the positive filter.
-      `SELECT day, duration_minutes, avg_heart_rate, zone_seconds
+      `${TIMED_OPENGYM_SQL}
+       SELECT day, duration_minutes, avg_heart_rate, zone_seconds
        FROM (
          SELECT ee.entry_date,
                 TO_CHAR(ee.entry_date, 'YYYY-MM-DD') AS day,
@@ -851,6 +873,10 @@ async function getTrainingLoadSessions(
          WHERE ee.user_id = $1
            AND ee.entry_date BETWEEN $2 AND $3
            AND ee.exercise_name != 'Active Calories'
+           AND ${OUTSIDE_TIMED_OPENGYM_SQL}
+         UNION ALL
+         SELECT entry_date, TO_CHAR(entry_date, 'YYYY-MM-DD'), minutes, NULL, NULL
+         FROM timed_opengym
        ) sessions
        WHERE duration_minutes > 0
        ORDER BY entry_date ASC`,
@@ -910,7 +936,8 @@ async function getCalendarEntries(
   const client = await getClient(userId);
   try {
     const result = await client.query(
-      `SELECT * FROM (
+      `${TIMED_OPENGYM_SQL}
+       SELECT * FROM (
          SELECT ee.id, TO_CHAR(ee.entry_date, 'YYYY-MM-DD') AS day,
                 ee.entry_date, ee.created_at,
                 ee.exercise_name, ee.category, ee.notes,
@@ -934,6 +961,12 @@ async function getCalendarEntries(
          WHERE ee.user_id = $1
            AND ee.entry_date BETWEEN $2 AND $3
            AND ee.exercise_name != 'Active Calories'
+           AND ${OUTSIDE_TIMED_OPENGYM_SQL}
+         UNION ALL
+         SELECT p.id, TO_CHAR(p.entry_date, 'YYYY-MM-DD'), p.entry_date, p.created_at,
+                p.name, 'Strength', NULL, p.minutes, NULL, NULL, NULL,
+                p.id, p.name, 'opengym', NULL, NULL
+         FROM timed_opengym p
        ) entries
        WHERE duration_minutes > 0
        ORDER BY entry_date ASC, created_at ASC, id ASC

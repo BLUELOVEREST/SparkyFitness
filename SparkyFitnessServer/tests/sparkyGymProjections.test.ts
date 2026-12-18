@@ -156,6 +156,37 @@ describe('SparkyGym native projections', () => {
     expect(field(set, 'distance')).toBe(1.25);
     expect(field(set, 'rpe')).toBe(8);
   });
+  it('keeps assistance in raw data and projects the calculated load and set time', async () => {
+    const { client, calls } = fixture();
+    const payload = structuredClone(workout);
+    const row = payload.exercises[0]!.sets[0]!;
+    row.weight_kg = 30;
+    row.load_mode = 'assisted';
+    row.topology = {
+      version: 1,
+      at: Date.parse('2026-10-29T00:02:00Z'),
+      strength: { version: 1, effective_kg: 51, volume_kg: 255 },
+    };
+    await projections.applySparkyGymProjection(
+      client,
+      owner,
+      peer,
+      event(payload)
+    );
+    const set = inserted(calls, 'exercise_entry_sets');
+    expect(field(set, 'weight')).toBe(51);
+    expect(field(set, 'completed_at')).toBe('2026-10-29T00:02:00.000Z');
+    expect(
+      JSON.parse(
+        String(
+          field(
+            inserted(calls, 'exercise_entry_activity_details'),
+            'detail_data'
+          )
+        )
+      ).workout
+    ).toEqual(payload);
+  });
   it('keeps empty native sessions and their actual totals visible in the diary', async () => {
     const { client, calls } = fixture();
     await projections.applySparkyGymProjection(

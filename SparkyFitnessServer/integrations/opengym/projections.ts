@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { readStrength, setMeasurement } from './strength.js';
 import {
   instantHourMinute,
   sparkyGymDomainEventSchema,
@@ -192,7 +193,7 @@ async function applyWorkout(
     );
     const hasReps = exercise.sets.some((set) => set.reps !== null);
     const hasWeight = exercise.sets.some(
-      (set) => set.load_mode === 'total' && set.weight_kg !== null
+      (set) => setMeasurement(set).weight !== null
     );
     const modality: ExerciseModality = hasReps
       ? hasWeight
@@ -253,9 +254,9 @@ async function applyWorkout(
         set.set_id
       );
       setSourceIds.push(setSourceId);
-      const weightKnown = set.load_mode === 'total';
+      const measurement = setMeasurement(set);
       const setFlags = ['sparkygym_source_owned'];
-      if (!weightKnown) setFlags.push('sparkygym_unmapped_load_mode');
+      if (!measurement.known) setFlags.push('sparkygym_unmapped_load_mode');
       if (!set.completed) setFlags.push('sparkygym_incomplete_set');
       await client.query(
         `INSERT INTO exercise_entry_sets (exercise_entry_id, source_id, source_owner_id, set_number, set_type,
@@ -273,14 +274,14 @@ async function applyWorkout(
           set.position + 1,
           set.kind,
           set.completed ? set.reps : null,
-          set.completed && weightKnown ? set.weight_kg : null,
+          set.completed ? measurement.weight : null,
           set.completed ? set.duration_seconds : null,
           !set.completed || set.distance_meters === null
             ? null
             : set.distance_meters / 1000,
           set.rpe,
           set.rir,
-          set.completed ? payload.ended_at : null,
+          set.completed ? (measurement.completedAt ?? payload.ended_at) : null,
           setFlags.join(' '),
         ]
       );
@@ -304,6 +305,7 @@ async function applyWorkout(
           version: 1,
           peer_owner_ref: peerOwnerRef,
           instance_id: exercise.instance_id,
+          strength: readStrength(exercise.source_snapshot.strength),
           workout: payload,
         }),
         ownerId,

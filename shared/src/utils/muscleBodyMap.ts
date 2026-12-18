@@ -28,6 +28,10 @@ const MUSCLE_ALIASES: Record<string, string[]> = {
   quadriceps: ['quads'],
   'lower back': ['lowerback'],
   traps: ['trapezius'],
+  forearms: ['forearm'],
+  glutes: ['gluteal'],
+  hamstrings: ['hamstring'],
+  shoulders: ['front delts', 'side delts', 'rear delts'],
   lats: ['latissimus dorsi'],
 };
 
@@ -79,6 +83,19 @@ export function figureKeyForMuscle(name: string): string | null {
     }
   }
   return null;
+}
+
+/** A region can cover several distinct muscles. Percentages are not additive. */
+export function fatigueByRegion(
+  rows: readonly { muscle: string; percent: number }[]
+): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const { muscle, percent } of rows) {
+    const name = muscle.replaceAll('-', ' ');
+    const key = figureKeyForMuscle(name) ?? name;
+    result[key] = Math.max(result[key] ?? 0, percent);
+  }
+  return result;
 }
 
 /** Muscles with sets that no figure path draws, largest first. */

@@ -1,5 +1,9 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
+import { openGymFatigueRows } from '@workspace/shared';
+import { getOpenGymFatigue } from '@/api/Integrations/sparkyGym';
+import { localizeMuscle } from '@/utils/exerciseTaxonomy';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { LayoutDashboard, Dumbbell, Activity, ChevronDown } from 'lucide-react';
 import WorkoutHeatmap from './WorkoutHeatmap';
@@ -165,6 +169,19 @@ const ExerciseReportsDashboard = ({
   }, []);
 
   const { activeUserId, isActingOnBehalf } = useActiveUser();
+  const fatigueQuery = useQuery({
+    queryKey: ['sparkyGym', activeUserId, 'fatigue'],
+    queryFn: getOpenGymFatigue,
+    enabled: !!activeUserId && !isActingOnBehalf,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const fatigue =
+    activeUserId && !isActingOnBehalf && !fatigueQuery.isError
+      ? fatigueQuery.data
+      : undefined;
+  const fatigueRows = useMemo(() => openGymFatigueRows(fatigue), [fatigue]);
 
   // The heatmap always covers the last 12 months on its own lightweight
   // query; the report's date filter only outlines days inside it (#2461).
@@ -358,8 +375,13 @@ const ExerciseReportsDashboard = ({
         );
       case 'muscleHeatmap': {
         const setsByMuscle = exerciseDashboardData.muscleGroupSets || {};
-        return Object.values(setsByMuscle).some((count) => count > 0) ? (
-          <MuscleHeatmap key="muscleHeatmap" setsByMuscle={setsByMuscle} />
+        return fatigue?.fatigue ||
+          Object.values(setsByMuscle).some((count) => count > 0) ? (
+          <MuscleHeatmap
+            key="muscleHeatmap"
+            setsByMuscle={setsByMuscle}
+            fatigueRows={fatigue?.fatigue ? fatigueRows : undefined}
+          />
         ) : null;
       }
       case 'muscleGroupRecovery': {
@@ -874,6 +896,48 @@ const ExerciseReportsDashboard = ({
           />
           <CardioPRBadgesWidget prData={prMatrix} viewMode={viewMode} />
           <FitnessFatigueCard data={fitnessFatigue} />
+          {fatigueRows.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  {t('sparkyGym.fatigue', 'Current muscle fatigue · openGym')}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-2 sm:grid-cols-2">
+                {fatigueRows.map(({ muscle, percent }) => (
+                  <div
+                    className="flex justify-between gap-3 text-sm"
+                    key={muscle}
+                  >
+                    <span>{localizeMuscle(t, muscle)}</span>
+                    <span className="tabular-nums">{percent}%</span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+          {!!exerciseDashboardData.openGymRecords?.length && (
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  {t('sparkyGym.records', 'Personal records · openGym')}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {exerciseDashboardData.openGymRecords.map((r, i) => (
+                  <div
+                    className="flex flex-wrap justify-between gap-2 text-sm"
+                    key={i}
+                  >
+                    <span>{r.name}</span>
+                    <span>
+                      {r.date} · {r.weight ? 'PR' : 'e1RM'}
+                    </span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
           <RunEstimatesCard data={runEstimates} />
           <TrainingConsistencyCard data={trainingConsistency} />
         </div>

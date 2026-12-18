@@ -1,6 +1,7 @@
 import {
   sparkyGymCreateInvitationRequestSchema,
   sparkyGymStatusResponseSchema,
+  openGymFatigueSchema,
   sparkyGymControlResponseSchema,
   sparkyGymInvitationResponseSchema,
   sparkyGymPurgeRequestSchema,
@@ -19,6 +20,9 @@ const request = (endpoint: string, body?: unknown) =>
     operation: 'manage connection',
     ...(body ? { method: 'POST', body } : {}),
   });
+export async function getOpenGymFatigue() {
+  return openGymFatigueSchema.parse(await request(root + '/fatigue'));
+}
 export async function getSparkyGymStatus() {
   return sparkyGymStatusResponseSchema.parse(await request(root));
 }

@@ -5,6 +5,8 @@ import { View, Text, ScrollView, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   defaultBodyFigure,
+  fatigueByRegion,
+  openGymFatigueRows,
   setsForMuscleKey,
   unmappedMuscleSets,
   type BodyFigure,
@@ -18,6 +20,7 @@ import { useRunningTrends } from '../hooks/useRunningTrends';
 import { usePaceZones } from '../hooks/usePaceZones';
 import { usePreferences } from '../hooks/usePreferences';
 import { useProfile } from '../hooks/useProfile';
+import { useOpenGymFatigue } from '../hooks/useOpenGymFatigue';
 import { formatLocalizedNumber } from '../localization';
 import { localizeExerciseTaxonomyValue } from '../localization/exerciseTaxonomy';
 import { useActiveWorkoutBarPadding } from '../components/ActiveWorkoutBar';
@@ -33,6 +36,7 @@ import RunningTrendsCard from '../components/exerciseStats/RunningTrendsCard';
 import TrainingConsistencyCard from '../components/exerciseStats/TrainingConsistencyCard';
 import PaceZonesCard from '../components/exerciseStats/PaceZonesCard';
 import TrainingLoadCard from '../components/exerciseStats/TrainingLoadCard';
+import OpenGymMetrics from '../components/exerciseStats/OpenGymMetrics';
 import RunEstimatesCard from '../components/exerciseStats/RunEstimatesCard';
 import FitnessFatigueCard from '../components/exerciseStats/FitnessFatigueCard';
 import SportLoadCard from '../components/exerciseStats/SportLoadCard';
@@ -131,6 +135,10 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
   // and is never written back to the profile.
   const [chosenFigure, setChosenFigure] = useState<BodyFigure | null>(null);
   const { profile } = useProfile();
+  const fatigue = useOpenGymFatigue(profile?.id);
+  const fatigueRows = useMemo(() => openGymFatigueRows(fatigue), [fatigue]);
+  const [mapMode, setMapMode] = useState<'sets' | 'fatigue'>('sets');
+  const showingFatigue = mapMode === 'fatigue' && !!fatigue?.fatigue;
   const figure = chosenFigure ?? defaultBodyFigure(profile?.gender);
   const [openSection, setOpenSection] = useState<AnalysisSection | null>(null);
   const [view, setView] = useState<StatisticsView>('strength');
@@ -165,10 +173,11 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
 
   const setsByMuscle = useMemo(() => data?.muscleGroupSets ?? {}, [data]);
   const setRows = useMemo(() => muscleSetRows(setsByMuscle), [setsByMuscle]);
-  const notOnFigure = useMemo(
-    () => unmappedMuscleSets(setsByMuscle),
-    [setsByMuscle]
+  const mapValues = useMemo(
+    () => (showingFatigue ? fatigueByRegion(fatigueRows) : setsByMuscle),
+    [showingFatigue, fatigueRows, setsByMuscle]
   );
+  const notOnFigure = useMemo(() => unmappedMuscleSets(mapValues), [mapValues]);
   const recoveryRows = useMemo(
     () => muscleRecoveryRows(data?.recoveryData ?? {}, getTodayDate()),
     [data]
@@ -197,6 +206,8 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
       defaultValue_one: '{{formattedCount}} set',
       defaultValue_other: '{{formattedCount}} sets',
     });
+  const mapLabel = (value: number) =>
+    showingFatigue ? `${value}%` : setsLabel(value);
   const maxRowSets = setRows[0]?.sets ?? 0;
   const hasActivity =
     (data?.keyStats.totalWorkouts ?? 0) > 0 || setRows.length > 0;
@@ -211,6 +222,7 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
         isLoading={trainingLoad.isLoading}
         isError={trainingLoad.isError}
       />
+      <OpenGymMetrics rows={fatigueRows} records={data?.openGymRecords} />
       <FitnessFatigueCard
         data={fitnessFatigue.data}
         isLoading={fitnessFatigue.isLoading}
@@ -318,7 +330,10 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
         />
       );
     }
-    if (!hasActivity) {
+    if (
+      !hasActivity &&
+      !(fatigueRows.length && isSectionShown('exercise.heatMap'))
+    ) {
       return (
         <>
           <StatusView
@@ -435,10 +450,37 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
                 defaultValue: 'Muscle Heat Map',
               })}
             </Text>
+            {fatigue?.fatigue && (
+              <View className="self-stretch my-2">
+                <SegmentedControl<'sets' | 'fatigue'>
+                  segments={[
+                    {
+                      key: 'sets',
+                      label: t('exerciseStatistics.heatMap.trainingSets', {
+                        defaultValue: 'Training sets',
+                      }),
+                    },
+                    {
+                      key: 'fatigue',
+                      label: t('exerciseStatistics.heatMap.fatigue', {
+                        defaultValue: 'Muscle fatigue',
+                      }),
+                    },
+                  ]}
+                  activeKey={mapMode}
+                  onSelect={setMapMode}
+                />
+              </View>
+            )}
             <Text className="text-text-secondary text-xs mt-0.5 mb-3 self-start">
-              {t('exerciseStatistics.heatMap.subtitle', {
-                defaultValue: 'Front and back, tinted by working sets',
-              })}
+              {showingFatigue
+                ? t('exerciseStatistics.heatMap.current', {
+                    defaultValue:
+                      'Current openGym fatigue · highest value per region',
+                  })
+                : t('exerciseStatistics.heatMap.subtitle', {
+                    defaultValue: 'Front and back, tinted by working sets',
+                  })}
             </Text>
             <View className="self-stretch mb-3">
               <SegmentedControl
@@ -465,13 +507,23 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
             </View>
             <MuscleFigure
               figure={figure}
-              setsByMuscle={setsByMuscle}
+              setsByMuscle={mapValues}
+              percentage={showingFatigue}
               selectedKey={pickedMuscle}
               onSelect={togglePickedMuscle}
-              accessibilityLabel={t('exerciseStatistics.heatMap.a11y', {
-                defaultValue:
-                  'Body figure tinted by working sets. The same counts are listed under Sets per Muscle, where selecting a muscle highlights it here.',
-              })}
+              accessibilityLabel={
+                showingFatigue
+                  ? fatigueRows
+                      .map(
+                        (row) =>
+                          muscleLabel(t, row.muscle) + ' ' + row.percent + '%'
+                      )
+                      .join(', ') || '0%'
+                  : t('exerciseStatistics.heatMap.a11y', {
+                      defaultValue:
+                        'Body figure tinted by working sets. The same counts are listed under Sets per Muscle, where selecting a muscle highlights it here.',
+                    })
+              }
             />
             {pickedMuscle ? (
               <Pressable
@@ -486,7 +538,7 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
                   </Text>
                   <Text className="text-text-secondary">
                     {' · '}
-                    {setsLabel(setsForMuscleKey(pickedMuscle, setsByMuscle))}
+                    {mapLabel(setsForMuscleKey(pickedMuscle, mapValues))}
                   </Text>
                 </Text>
               </Pressable>
@@ -499,9 +551,11 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
             )}
             <View className="flex-row items-center mt-3">
               <Text className="text-xs text-text-muted mr-1.5">
-                {t('exerciseStatistics.heatMap.fewer', {
-                  defaultValue: 'Fewer',
-                })}
+                {showingFatigue
+                  ? '0%'
+                  : t('exerciseStatistics.heatMap.fewer', {
+                      defaultValue: 'Fewer',
+                    })}
               </Text>
               <View className="w-3 h-3 rounded-sm mr-1 bg-progress-track" />
               {MUSCLE_HEAT_COLORS.map((color) => (
@@ -512,7 +566,11 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
                 />
               ))}
               <Text className="text-xs text-text-muted ml-0.5">
-                {t('exerciseStatistics.heatMap.more', { defaultValue: 'More' })}
+                {showingFatigue
+                  ? '100%'
+                  : t('exerciseStatistics.heatMap.more', {
+                      defaultValue: 'More',
+                    })}
               </Text>
             </View>
             {notOnFigure.length > 0 ? (
@@ -526,7 +584,7 @@ const ExerciseStatisticsScreen: React.FC<ExerciseStatisticsScreenProps> = ({
                   <ValueRow
                     key={row.muscle}
                     label={muscleLabel(t, row.muscle)}
-                    value={setsLabel(row.sets)}
+                    value={mapLabel(row.sets)}
                     last={index === notOnFigure.length - 1}
                   />
                 ))}

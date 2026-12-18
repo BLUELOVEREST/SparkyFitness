@@ -32,6 +32,24 @@ describe('MuscleHeatmap', () => {
     mockSvg.mockImplementation((figure: string) => ({ data: SVG(figure) }));
   });
 
+  it('keeps the selection and uses an absolute scale for current fatigue', () => {
+    mockProfile.mockReturnValue({ data: {} });
+    render(
+      <MuscleHeatmap
+        setsByMuscle={{ Chest: 4 }}
+        fatigueRows={[{ muscle: 'chest', percent: 24 }]}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'chest · 4 sets' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Muscle fatigue' }));
+    expect(screen.getByRole('status')).toHaveTextContent('24%');
+    expect(screen.getByRole('button', { name: 'chest · 24%' })).toHaveClass(
+      'heat-1'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Training sets' }));
+    expect(screen.getByRole('status')).toHaveTextContent('4 sets');
+  });
+
   it('starts on the figure for the stored gender', () => {
     mockProfile.mockReturnValue({ data: { gender: 'female' } });
     const { container } = render(<MuscleHeatmap setsByMuscle={{ Chest: 4 }} />);

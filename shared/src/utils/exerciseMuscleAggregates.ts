@@ -8,6 +8,7 @@ export interface MuscleSet {
 }
 
 export interface MuscleEntry {
+  weightedMuscleSets?: Record<string, number>;
   entry_date?: string;
   exercise_name?: string;
   exercises?: { primary_muscles?: unknown } | null;
@@ -101,12 +102,19 @@ export function calculateExerciseVariety(
   return varietyData;
 }
 
-/** Hevy-style heat: working sets per primary muscle over the range. */
+/** Provider-weighted contributions replace, never augment, local working sets. */
 export function calculateMuscleGroupSets(
   exerciseEntries: MuscleEntry[]
 ): Record<string, number> {
   const setsByMuscle: Record<string, number> = {};
   for (const entry of exerciseEntries) {
+    if (entry.weightedMuscleSets) {
+      for (const [key, sets] of Object.entries(entry.weightedMuscleSets)) {
+        const muscle = canonicalMuscleName(key.replaceAll('-', ' '));
+        setsByMuscle[muscle] = (setsByMuscle[muscle] ?? 0) + sets;
+      }
+      continue;
+    }
     const muscles = primaryMusclesOf(entry);
     if (muscles.length === 0) continue;
     const count = workingSetCount(entry.sets);

@@ -40,6 +40,10 @@ jest.mock('../../src/hooks/useExerciseDashboard', () => ({
 }));
 
 let mockGender: 'male' | 'female' | null = null;
+const mockFatigue = jest.fn();
+jest.mock('../../src/hooks/useOpenGymFatigue', () => ({
+  useOpenGymFatigue: () => mockFatigue(),
+}));
 jest.mock('../../src/hooks/useProfile', () => ({
   useProfile: () => ({ profile: { gender: mockGender } }),
 }));
@@ -212,6 +216,7 @@ describe('ExerciseStatisticsScreen', () => {
   });
 
   beforeEach(() => {
+    mockFatigue.mockReset();
     mockUsePaceZones.mockReset();
     mockUsePaceZones.mockReturnValue({ result: null, isLoading: false });
     mockUseExerciseDashboard.mockReset();
@@ -233,6 +238,16 @@ describe('ExerciseStatisticsScreen', () => {
     mockUsePreferences.mockReturnValue({
       preferences: { default_weight_unit: 'kg' },
     } as ReturnType<typeof usePreferences>);
+  });
+
+  it('switches the selected muscle between set count and current fatigue', () => {
+    mockFatigue.mockReturnValue({ version: 1, fatigue: { abs: 0.24 } });
+    const screen = render(<ExerciseStatisticsScreen {...props} />);
+    fireEvent.press(screen.getAllByTestId('muscle-figure-abdominals')[0]);
+    fireEvent.press(screen.getByText('Muscle fatigue'));
+    expect(screen.getByText(' · 24%')).toBeTruthy();
+    fireEvent.press(screen.getByText('Training sets'));
+    expect(screen.getByText(' · 5 sets')).toBeTruthy();
   });
 
   it('lists set counts per muscle, combining aliases the figure shares', () => {

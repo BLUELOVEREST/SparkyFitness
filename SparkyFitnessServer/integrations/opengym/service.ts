@@ -9,6 +9,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import {
   sparkyGymResources,
+  openGymFatigueSchema,
   sparkyGymConnectionStatusSchema,
   sparkyGymCreateInvitationRequestSchema,
   sparkyGymInvitationOfferSchema,
@@ -44,6 +45,7 @@ import {
   validatePeerOrigin,
 } from './transport.js';
 import { retryDeadline } from './delivery.js';
+import { sportSummary } from './sports.js';
 import { enqueueBodySnapshot, handleSnapshot } from './snapshots.js';
 import {
   applySparkyGymProjection,
@@ -259,6 +261,75 @@ export class SparkyGymService {
           connections.slice(-100).map((c) => this.publicStatus(client, c))
         ),
       };
+    });
+  }
+
+  async fatigue(owner: string) {
+    const input = await repository.withOwnerTransaction(
+      owner,
+      async (client) => {
+        const connection = (
+          await repository.listConnections(owner, client)
+        ).find((c) => c.status === 'active' && c.scopes.includes('workout'));
+        if (!connection) return null;
+        return { connection, sports: await sportSummary(client, owner) };
+      }
+    );
+    if (!input) return { version: 1, fatigue: null };
+    const c = input.connection;
+    const keys = openSecrets(c.id, c.credentials_encrypted);
+    if (!keys.incoming_key || !keys.outgoing_key)
+      throw new IntegrationError(503, 'credentials_unavailable');
+    const path = prefix + '/fatigue';
+    const body = Buffer.from(JSON.stringify(input.sports));
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const keyId = c.id + '_sf';
+    const id = randomUUID();
+    const response = await requestPeer({
+      origin: c.peer_origin,
+      policy: policy(c),
+      method: 'POST',
+      path,
+      body,
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SparkyGym-Key-Id': keyId,
+        'X-SparkyGym-Request-Id': id,
+        'X-SparkyGym-Timestamp': timestamp,
+        'X-SparkyGym-Signature': signControlRequest(
+          'POST',
+          path,
+          body,
+          keyId,
+          timestamp,
+          Buffer.from(keys.outgoing_key, 'base64url'),
+          id
+        ),
+      },
+    });
+    const h = response.headers;
+    if (
+      response.status !== 200 ||
+      h['x-sparkygym-request-id'] !== id ||
+      h['x-sparkygym-key-id'] !== c.id + '_og' ||
+      !verifyResponse(
+        id,
+        response.status,
+        response.body,
+        c.id + '_og',
+        String(h['x-sparkygym-timestamp']),
+        String(h['x-sparkygym-signature']),
+        Buffer.from(keys.incoming_key, 'base64url')
+      )
+    )
+      throw new IntegrationError(502, 'unverified_peer_response');
+    const summary = openGymFatigueSchema.parse(json(response.body));
+    return repository.withOwnerTransaction(owner, async (client) => {
+      const current = await this.owned(client, owner, c.id);
+      if (current.status !== 'active' || !current.scopes.includes('workout'))
+        throw new IntegrationError(403, 'connection_unavailable');
+      return summary;
     });
   }
 
@@ -831,6 +902,14 @@ export class SparkyGymService {
               );
             if (c.status !== 'active')
               throw new IntegrationError(403, 'approval_required');
+          }
+          if (path === `${prefix}/sports`) {
+            if (!c.scopes.includes('workout') || raw.length)
+              throw new IntegrationError(403, 'scope_denied');
+            return {
+              value: await sportSummary(client, c.user_id),
+              connection: c,
+            };
           }
           if (path === `${prefix}/events`) {
             const event = sparkyGymDomainEventSchema.parse(json(raw));

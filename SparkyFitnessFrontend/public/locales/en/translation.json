@@ -8,6 +8,8 @@
     "photo": "openGym progress photo"
   },
   "sparkyGym": {
+    "fatigue": "Current muscle fatigue · openGym",
+    "records": "Personal records · openGym",
     "selfOrigin": "SparkyFitness LAN URL",
     "editConnection": "Edit connection",
     "peerChangeRequiresPairing": "Disconnect before pairing a different openGym address.",
@@ -6441,6 +6443,9 @@
     "iron": "Iron"
   },
   "muscleHeatmap": {
+    "trainingSets": "Training sets",
+    "fatigue": "Muscle fatigue",
+    "current": "Current openGym fatigue · highest value per region",
     "title": "Muscle Heat Map",
     "subtitle": "Working sets on primary muscles in this date range",
     "sets": "sets",

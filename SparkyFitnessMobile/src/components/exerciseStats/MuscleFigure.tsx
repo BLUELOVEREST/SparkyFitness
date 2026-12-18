@@ -30,6 +30,7 @@ interface DrawnPath {
 interface MuscleFigureProps {
   figure: BodyFigure;
   setsByMuscle: Record<string, number>;
+  percentage?: boolean;
   selectedKey: string | null;
   onSelect: (key: string) => void;
   accessibilityLabel: string;
@@ -43,6 +44,7 @@ interface MuscleFigureProps {
 const MuscleFigure: React.FC<MuscleFigureProps> = ({
   figure,
   setsByMuscle,
+  percentage = false,
   selectedKey,
   onSelect,
   accessibilityLabel,
@@ -57,7 +59,7 @@ const MuscleFigure: React.FC<MuscleFigureProps> = ({
     ]) as [string, string, string, string, string];
 
   const paths = useMemo<DrawnPath[]>(() => {
-    const max = maxDrawnMuscleSets(setsByMuscle);
+    const max = percentage ? 100 : maxDrawnMuscleSets(setsByMuscle);
     const drawn = MUSCLE_FIGURES[figure].paths.map((path) => {
       const muscle = path.svgClass ? svgClassToMuscleKey(path.svgClass) : null;
       return {
@@ -75,7 +77,7 @@ const MuscleFigure: React.FC<MuscleFigureProps> = ({
       ...drawn.filter((path) => path.muscle !== 'lats'),
       ...drawn.filter((path) => path.muscle === 'lats'),
     ];
-  }, [figure, setsByMuscle]);
+  }, [figure, setsByMuscle, percentage]);
 
   const { viewBox } = MUSCLE_FIGURES[figure];
   const [, , viewBoxWidth = 1, viewBoxHeight = 1] = viewBox

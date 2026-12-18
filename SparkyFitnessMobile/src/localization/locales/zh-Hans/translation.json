@@ -1,4 +1,8 @@
 {
+  "sparkyGym": {
+    "fatigue": "当前肌群疲劳度 · openGym",
+    "records": "个人纪录 · openGym"
+  },
   "medications": {
     "mealRelation": {
       "awayFromMeals": "远离进餐时间"
@@ -7222,6 +7226,9 @@
       "none": "暂无带主要肌肉的正式组。"
     },
     "heatMap": {
+      "trainingSets": "训练组数",
+      "fatigue": "肌群疲劳",
+      "current": "openGym 当前疲劳度 · 同一区域取最高值",
       "title": "肌肉热力图",
       "subtitle": "正面与背面，按正式组数着色",
       "a11y": "身体图按正式组数着色。相同数量列在“各肌肉的组数”中，在其中选择肌肉会在此高亮。",

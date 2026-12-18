@@ -56,6 +56,7 @@ export function createSparkyGymPeerRouter(
     ['POST', '/pair/accept'],
     ['POST', '/events'],
     ['GET', '/capabilities'],
+    ['GET', '/sports'],
     ['POST', '/snapshot'],
     ['POST', '/media'],
     ['POST', '/revoke'],
@@ -154,6 +155,15 @@ export function createSparkyGymOwnerRouter(
   router.get('/', async (req, res) => {
     try {
       res.json(await service.list(req.authenticatedUserId));
+    } catch (error) {
+      errorReply(error, res);
+    }
+  });
+  router.get('/fatigue', async (req, res) => {
+    try {
+      if (req.get('x-api-key'))
+        throw new IntegrationError(403, 'owner_session_required');
+      res.json(await service.fatigue(req.authenticatedUserId));
     } catch (error) {
       errorReply(error, res);
     }

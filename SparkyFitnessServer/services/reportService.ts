@@ -1,4 +1,5 @@
 import reportRepository from '../models/reportRepository.js';
+import { readStrength } from '../integrations/opengym/strength.js';
 import measurementRepository from '../models/measurementRepository.js';
 import userRepository from '../models/userRepository.js';
 import goalService from './goalService.js';
@@ -800,6 +801,11 @@ function calculateSetPerformance(exerciseEntries: WorkoutEntry[]) {
   }
   return setPerformance;
 }
+function withWeightedSets<T extends { opengym_strength?: unknown }>(entry: T) {
+  const strength = readStrength(entry.opengym_strength);
+  return { ...entry, strength, weightedMuscleSets: strength?.muscle_sets };
+}
+
 async function getExerciseDashboardData(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   authenticatedUserId: any,
@@ -828,10 +834,12 @@ async function getExerciseDashboardData(
     // Synced device calorie summaries (e.g. Apple Health "Active Calories") are
     // logged as exercise entries but aren't true workouts — exclude them so
     // every counter on the Exercise Reports dashboard matches user expectations.
-    const exerciseEntries = allExerciseEntries.filter(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (entry: any) => entry.exercise_name !== 'Active Calories'
-    );
+    const exerciseEntries = allExerciseEntries
+      .filter(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (entry: any) => entry.exercise_name !== 'Active Calories'
+      )
+      .map(withWeightedSets);
     // Volume, 1RM and PRs are measured on the load each set moved, which for
     // a bodyweight exercise includes the lifter's body weight that day.
     const setLoad = makeSetLoad(
@@ -842,6 +850,16 @@ async function getExerciseDashboardData(
       )
     );
     let totalVolume = 0;
+    const nativeEntries = exerciseEntries.filter(
+      (entry: { strength: unknown }) => !entry.strength
+    );
+    const muscleGroupSets = calculateMuscleGroupSets(exerciseEntries);
+    const openGymRecords: {
+      name: string;
+      date: string;
+      weight: boolean;
+      estimated: boolean;
+    }[] = [];
     let totalReps = 0;
     const totalWorkouts = new Set(); // To count unique workout days
     const prData: Record<
@@ -861,6 +879,24 @@ async function getExerciseDashboardData(
       // They still count toward totalVolume, totalReps, and muscleGroupVolume.
       const format = entry.workout_format ?? 'standard';
       const isStrengthFormat = format === 'standard';
+      const strength = entry.strength;
+      if (strength) {
+        totalVolume += strength.volume_kg;
+        if (strength.weight_pr || strength.estimated_pr) {
+          openGymRecords.push({
+            name: entry.exercise_name,
+            date: entry.entry_date,
+            weight: strength.weight_pr,
+            estimated: strength.estimated_pr,
+          });
+        }
+        for (const muscle of primaryMusclesOf(entry)) {
+          muscleGroupVolume[muscle] =
+            (muscleGroupVolume[muscle] ?? 0) + strength.volume_kg;
+        }
+        for (const set of entry.sets ?? []) totalReps += Number(set.reps) || 0;
+        return;
+      }
 
       if (entry.sets && entry.sets.length > 0) {
         const primaryMuscles = primaryMusclesOf(entry);
@@ -919,8 +955,7 @@ async function getExerciseDashboardData(
       timezone
     );
     const recoveryData = calculateMuscleGroupRecovery(exerciseEntries);
-    const muscleGroupSets = calculateMuscleGroupSets(exerciseEntries);
-    const prProgressionData = calculatePrProgression(exerciseEntries, setLoad);
+    const prProgressionData = calculatePrProgression(nativeEntries, setLoad);
     const exerciseVarietyData = calculateExerciseVariety(exerciseEntries);
     const setPerformanceData = calculateSetPerformance(exerciseEntries);
     return {
@@ -930,6 +965,7 @@ async function getExerciseDashboardData(
         totalReps: totalReps,
       },
       prData,
+      openGymRecords,
       bestSetRepRange,
       muscleGroupVolume,
       muscleGroupSets,
@@ -974,10 +1010,12 @@ async function getTrainingConsistency(
     // Synced calorie summaries are logged as exercise entries but are not
     // workouts, the same exclusion the exercise dashboard makes.
     return buildTrainingConsistency(
-      entries.filter(
-        (entry: { exercise_name?: string }) =>
-          entry.exercise_name !== 'Active Calories'
-      ),
+      entries
+        .filter(
+          (entry: { exercise_name?: string }) =>
+            entry.exercise_name !== 'Active Calories'
+        )
+        .map(withWeightedSets),
       today,
       TRAINING_CONSISTENCY_WEEKS,
       firstDayOfWeek

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useBodyMapSvgQuery } from '@/hooks/Exercises/useExercises';
@@ -6,6 +6,7 @@ import { useProfileQuery } from '@/hooks/Settings/useProfile';
 import { useActiveUser } from '@/contexts/ActiveUserContext';
 import {
   defaultBodyFigure,
+  fatigueByRegion,
   heatLevel,
   maxDrawnMuscleSets,
   setsForMuscleKey,
@@ -17,6 +18,7 @@ import './MuscleHeatmap.css';
 
 interface MuscleHeatmapProps {
   setsByMuscle: Record<string, number>;
+  fatigueRows?: Parameters<typeof fatigueByRegion>[0];
 }
 
 interface PickedMuscle {
@@ -24,7 +26,10 @@ interface PickedMuscle {
   sets: number;
 }
 
-export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
+export const MuscleHeatmap = ({
+  setsByMuscle: counts,
+  fatigueRows,
+}: MuscleHeatmapProps) => {
   const { t } = useTranslation();
   const svgContainerRef = useRef<HTMLDivElement>(null);
   // The report can be a family member's, so the figure starts from the
@@ -37,9 +42,15 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
   const figure = chosenFigure ?? defaultBodyFigure(profile?.gender);
   const { data: svgContent } = useBodyMapSvgQuery(figure);
   const [pickedKey, setPickedKey] = useState<string | null>(null);
-  const maxSets = maxDrawnMuscleSets(setsByMuscle);
+  const [showFatigue, setShowFatigue] = useState(false);
+  const fatigue = showFatigue && !!fatigueRows;
+  const setsByMuscle = useMemo(
+    () => (showFatigue && fatigueRows ? fatigueByRegion(fatigueRows) : counts),
+    [counts, fatigueRows, showFatigue]
+  );
+  const maxSets = fatigue ? 100 : maxDrawnMuscleSets(setsByMuscle);
   const extra = unmappedMuscleSets(setsByMuscle);
-  const setsLabel = t('muscleHeatmap.sets', 'sets');
+  const unit = fatigue ? '%' : ' ' + t('muscleHeatmap.sets', 'sets');
   const picked: PickedMuscle | null = pickedKey
     ? { key: pickedKey, sets: setsForMuscleKey(pickedKey, setsByMuscle) }
     : null;
@@ -72,7 +83,7 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
       path.classList.remove('heat-0', 'heat-1', 'heat-2', 'heat-3', 'heat-4');
       path.classList.add(`heat-${level}`);
       path.setAttribute('data-muscle', key);
-      const label = `${key} · ${sets} ${setsLabel}`;
+      const label = `${key} · ${sets}${unit}`;
       path.setAttribute('role', 'button');
       path.setAttribute('tabindex', '0');
       path.setAttribute('aria-label', label);
@@ -101,7 +112,7 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
     return () => {
       cleanups.forEach((cleanup) => cleanup());
     };
-  }, [svgContent, setsByMuscle, maxSets, setsLabel]);
+  }, [svgContent, setsByMuscle, maxSets, unit]);
 
   useEffect(() => {
     const container = svgContainerRef.current;
@@ -118,11 +129,33 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
     <Card>
       <CardHeader>
         <CardTitle>{t('muscleHeatmap.title', 'Muscle Heat Map')}</CardTitle>
+        {fatigueRows && (
+          <div className="flex rounded-lg bg-muted p-1 text-sm">
+            {[false, true].map((value) => (
+              <button
+                type="button"
+                key={String(value)}
+                aria-pressed={fatigue === value}
+                onClick={() => setShowFatigue(value)}
+                className={`flex-1 rounded-md px-2 py-2 font-medium ${fatigue === value ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
+              >
+                {value
+                  ? t('muscleHeatmap.fatigue', 'Muscle fatigue')
+                  : t('muscleHeatmap.trainingSets', 'Training sets')}
+              </button>
+            ))}
+          </div>
+        )}
         <p className="text-xs text-muted-foreground">
-          {t(
-            'muscleHeatmap.subtitle',
-            'Working sets on primary muscles in this date range'
-          )}
+          {fatigue
+            ? t(
+                'muscleHeatmap.current',
+                'Current openGym fatigue · highest value per region'
+              )
+            : t(
+                'muscleHeatmap.subtitle',
+                'Working sets on primary muscles in this date range'
+              )}
         </p>
       </CardHeader>
       <CardContent>
@@ -165,7 +198,8 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
               <span className="font-medium capitalize">{picked.key}</span>
               <span className="text-muted-foreground">
                 {' '}
-                · {picked.sets} {setsLabel}
+                · {picked.sets}
+                {unit}
               </span>
             </div>
           ) : (
@@ -174,7 +208,7 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
             </p>
           )}
           <div className="flex items-center gap-1.5 mt-3 text-[10px] text-muted-foreground">
-            <span>{t('muscleHeatmap.fewer', 'Fewer')}</span>
+            <span>{fatigue ? '0%' : t('muscleHeatmap.fewer', 'Fewer')}</span>
             {['#374151', '#86efac', '#22c55e', '#eab308', '#e11d48'].map(
               (color) => (
                 <span
@@ -184,7 +218,7 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
                 />
               )
             )}
-            <span>{t('muscleHeatmap.more', 'More')}</span>
+            <span>{fatigue ? '100%' : t('muscleHeatmap.more', 'More')}</span>
           </div>
           {extra.length > 0 && (
             <div className="mt-3 w-full">
@@ -199,7 +233,8 @@ export const MuscleHeatmap = ({ setsByMuscle }: MuscleHeatmapProps) => {
                   >
                     <span className="capitalize">{row.muscle}</span>
                     <span>
-                      {row.sets} {setsLabel}
+                      {row.sets}
+                      {unit}
                     </span>
                   </li>
                 ))}

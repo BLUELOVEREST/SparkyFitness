@@ -55,6 +55,8 @@ export const CONTROL_METHODS = new Map([
   ['/api/integrations/v1/pair/claim', 'POST'],
   ['/api/integrations/v1/pair/accept', 'POST'],
   ['/api/integrations/v1/capabilities', 'GET'],
+  ['/api/integrations/v1/sports', 'GET'],
+  ['/api/integrations/v1/fatigue', 'POST'],
   ['/api/integrations/v1/snapshot', 'POST'],
   ['/api/integrations/v1/media', 'POST'],
   ['/api/integrations/v1/revoke', 'POST'],
